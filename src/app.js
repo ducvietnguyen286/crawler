@@ -255,21 +255,6 @@ app.use((req, res) => {
 });
 
 /**
- * Graceful shutdown
- */
-process.on('SIGTERM', async () => {
-    logger.info('SIGTERM received, shutting down gracefully');
-    await crawlerService.cleanup();
-    process.exit(0);
-});
-
-process.on('SIGINT', async () => {
-    logger.info('SIGINT received, shutting down gracefully');
-    await crawlerService.cleanup();
-    process.exit(0);
-});
-
-/**
  * Start server
  */
 async function startServer() {
@@ -287,6 +272,35 @@ async function startServer() {
         process.exit(1);
     }
 }
+
+/**
+ * ✅ THÊM: Auto-cleanup TimeLife List - Background Job
+ */
+logger.info('Starting TimeLife List auto-cleanup background job...');
+const cleanupInterval = setInterval(() => {
+    try {
+        const cleanedCount = globalIPNotifier.cleanupExpiredIPs();
+        if (cleanedCount > 0) {
+            logger.info(`🧹 TimeLife List: Auto-cleaned ${cleanedCount} expired banned IPs`);
+        }
+    } catch (error) {
+        logger.error('TimeLife List cleanup error:', error);
+    }
+}, 5 * 60 * 1000); // Cleanup every 5 minutes
+
+process.on('SIGTERM', async () => {
+    logger.info('SIGTERM received, shutting down gracefully');
+    clearInterval(cleanupInterval); // ✅ THÊM dòng này
+    await crawlerService.cleanup();
+    process.exit(0);
+});
+
+process.on('SIGINT', async () => {
+    logger.info('SIGINT received, shutting down gracefully');
+    clearInterval(cleanupInterval); // ✅ THÊM dòng này
+    await crawlerService.cleanup();
+    process.exit(0);
+});
 
 // Start the server
 startServer();
