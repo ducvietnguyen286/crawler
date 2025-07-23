@@ -1,0 +1,169 @@
+{
+    "coupang": {
+        "1": {
+            "action": "redirect",
+            "target": "home_url",
+            "description": "Navigate to Coupang homepage"
+        },
+        "2": {
+            "action": "wait",
+            "duration": "1s",
+            "description": "Wait for page to load"
+        },
+        "3": {
+            "action": "scrolldown_to_element",
+            "selector": ".search-bar",
+            "description": "Scroll to search bar"
+        },
+        "4": {
+            "action": "wait",
+            "duration": "1s",
+            "description": "Brief pause"
+        },
+        "5": {
+            "action": "click_product_element",
+            "selector": ".product-link",
+            "description": "Click on product links to simulate browsing"
+        },
+        "6": {
+            "action": "redirect",
+            "target": "url",
+            "description": "Navigate to target product page"
+        },
+        "7": {
+            "action": "scrape",
+            "selectors": {
+                "name": ".prod-buy-header__title",
+                "price": ".total-price strong",
+                "description": ".prod-description__content",
+                "image": ".prod-image__detail img",
+                "stock": ".prod-option__selected"
+            },
+            "description": "Extract product data"
+        }
+    },
+    "naver": {
+        "1": {
+            "action": "redirect",
+            "target": "home_url",
+            "description": "Navigate to Naver Shopping homepage"
+        },
+        "2": {
+            "action": "wait",
+            "duration": "1s",
+            "description": "Wait for page to load"
+        },
+        "3": {
+            "action": "scrolldown_to_element",
+            "selector": ".search_area",
+            "description": "Scroll to search area"
+        },
+        "4": {
+            "action": "wait",
+            "duration": "1s",
+            "description": "Brief pause"
+        },
+        "5": {
+            "action": "click_product_element",
+            "selector": ".product_item",
+            "description": "Click on product items"
+        },
+        "6": {
+            "action": "redirect",
+            "target": "url",
+            "description": "Navigate to target product page"
+        },
+        "7": {
+            "action": "scrape",
+            "selectors": {
+                "name": ".h1_product",
+                "price": ".product_price strong",
+                "description": ".product_article",
+                "image": ".product_image img",
+                "stock": ".product_option_area"
+            },
+            "description": "Extract product data"
+        }
+    },
+    "11st": {
+        "1": {
+            "action": "redirect",
+            "target": "home_url",
+            "description": "Navigate to 11st homepage"
+        },
+        "2": {
+            "action": "wait",
+            "duration": "1s",
+            "description": "Wait for page to load"
+        },
+        "3": {
+            "action": "scrolldown_to_element",
+            "selector": ".search_box",
+            "description": "Scroll to search box"
+        },
+        "4": {
+            "action": "wait",
+            "duration": "1s",
+            "description": "Brief pause"
+        },
+        "5": {
+            "action": "click_product_element",
+            "selector": ".product_link",
+            "description": "Click on product links"
+        },
+        "6": {
+            "action": "redirect",
+            "target": "url",
+            "description": "Navigate to target product page"
+        },
+        "7": {
+            "action": "scrape",
+            "selectors": {
+                "name": ".product_name",
+                "price": ".product_price strong",
+                "description": ".product_description",
+                "image": ".product_image img",
+                "stock": ".product_option"
+            },
+            "description": "Extract product data"
+        }
+    },
+    "default": {
+        "1": {
+            "action": "redirect",
+            "target": "home_url",
+            "description": "Navigate to homepage"
+        },
+        "2": {
+            "action": "wait",
+            "duration": "2s",
+            "description": "Wait for page to load"
+        },
+        "3": {
+            "action": "scrolldown_to_element",
+            "selector": "body",
+            "description": "Scroll down the page"
+        },
+        "4": {
+            "action": "wait",
+            "duration": "1s",
+            "description": "Brief pause"
+        },
+        "5": {
+            "action": "redirect",
+            "target": "url",
+            "description": "Navigate to target page"
+        },
+        "6": {
+            "action": "scrape",
+            "selectors": {
+                "name": "h1, .title, .product-title",
+                "price": ".price, .cost, .amount",
+                "description": ".description, .desc, .content",
+                "image": "img[src*='product'], img[src*='item']",
+                "stock": ".stock, .availability"
+            },
+            "description": "Extract basic product data"
+        }
+    }
+}

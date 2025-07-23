@@ -1,0 +1,352 @@
+import moment from 'moment-timezone';
+import { HttpsProxyAgent } from 'hpagent';
+import { SocksProxyAgent } from 'socks-proxy-agent';
+import logger from '../utils/logger.js';
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+const proxyConfig = require('../../config/proxy-config.json');
+import ct from 'countries-and-timezones';
+
+class ProxyManager {
+    constructor() {
+        this.proxies = proxyConfig.proxies;
+        this.usedProxies = new Set();
+        this.proxyFailures = new Map();
+        this.maxFailures = proxyConfig.proxy_settings.max_failures;
+    }
+
+    /**
+     * Get current GMT hour
+     * @returns {number} Current hour in GMT
+     */
+    getCurrentGMTHour() {
+        return moment().utc().hour();
+    }
+
+    getAvailableProxiesByCountry(countries = []) {
+        const availableProxies = [];
+        for (const proxy of this.proxies) {
+
+            const proxySupportTimezone = proxyConfig.proxy_GMT_by_countries[proxy.provider];
+            if (!proxySupportTimezone) {
+                continue;
+            }
+
+            const proxysupportByGMT9 = proxySupportTimezone["GMT+09:00"] || [];
+            const proxysupportByGMT8 = proxySupportTimezone["GMT+08:00"] || [];
+            const proxysupportByGMT7 = proxySupportTimezone["GMT+07:00"] || [];
+
+            const proxySupported = [...proxysupportByGMT9, ...proxysupportByGMT8, ...proxysupportByGMT7];
+
+            for (const country of countries) {
+                if (proxySupported.includes(country)) {
+                    const newProxy = this.generateProxyByCountry(proxy, country);
+                    availableProxies.push(newProxy);
+                }
+            }
+        }
+
+        if (availableProxies.length === 0) {
+            const webshareProxy = this.proxies.find(proxy => proxy.provider === "webshare");
+
+            const newProxy = Object.assign({}, webshareProxy);
+            newProxy.id = newProxy.id + "-all";
+            newProxy.username = newProxy.username + "-rotate";
+            newProxy.country = "All";
+            availableProxies.push(newProxy);
+        }
+
+        return availableProxies;
+    }
+
+    /**
+     * Get available proxies based on business hours and failures
+     * @returns {Array} List of available proxies
+     */
+    getAvailableProxies() {
+        function getHourByOffset(date, offsetMin) {
+            const localMs = date.getTime() + offsetMin * 60 * 1000;
+            return new Date(localMs).getUTCHours();
+        }
+
+        function inGolden(hour) {
+            return (hour >= 11 && hour < 15) || (hour >= 18) || (hour < 1);
+        }
+
+        const listTimezones = {};
+        const allTimezones = ct.getAllTimezones();
+        for (const tzName in allTimezones) {
+            if (Object.prototype.hasOwnProperty.call(allTimezones, tzName)) {
+                const tz = allTimezones[tzName];
+                const offsetMin = tz.utcOffset;
+                const hr = getHourByOffset(new Date(), offsetMin);
+                if (inGolden(hr)) {
+                    const key = `GMT${tz.utcOffsetStr}`;
+
+                    if (!listTimezones[key]) {
+                        listTimezones[key] = [];
+                    }
+                    for (const country of tz.countries) {
+                        if (listTimezones[key].includes(country)) {
+                            continue;
+                        }
+                        listTimezones[key].push(country);
+                    }
+                }
+            }
+        }
+
+        const availableProxies = [];
+
+        const randomProxy = this.proxies[Math.floor(Math.random() * this.proxies.length)];
+        const proxySupportTimezone = proxyConfig.proxy_GMT_by_countries[randomProxy.provider];
+
+        if (proxySupportTimezone) {
+            for (const timezone in proxySupportTimezone) {
+                if (!listTimezones[timezone]) {
+                    continue;
+                }
+
+                const timezoneCountry = listTimezones[timezone];
+                const proxySupportCountry = proxySupportTimezone[timezone];
+
+                const intersection = proxySupportCountry.filter(country => timezoneCountry.includes(country));
+                if (intersection.length > 0) {
+                    intersection.sort(() => Math.random() - 0.5);
+                    const top2Countries = intersection.slice(0, 2);
+                    for (const country of top2Countries) {
+                        const newProxy = this.generateProxyByCountry(randomProxy, country);
+                        availableProxies.push(newProxy);
+                    }
+                }
+            }
+        }
+
+        if (availableProxies.length === 0) {
+            const webshareProxy = this.proxies.find(proxy => proxy.provider === "webshare");
+
+            const newProxy = Object.assign({}, webshareProxy);
+            newProxy.id = newProxy.id + "-all";
+            newProxy.username = newProxy.username + "-rotate";
+            newProxy.country = "All";
+            availableProxies.push(newProxy);
+        }
+
+        return availableProxies;
+    }
+
+    /**
+     * Generate a new proxy by country
+     * @param {Object} proxy - Proxy configuration
+     * @param {string} country - Country code
+     * @returns {Object} New proxy configuration
+     */
+    generateProxyByCountry(proxy, country) {
+        let newProxy = Object.assign({}, proxy);
+        let newProxyUsername = proxy.username;
+        let newProxySuffix = proxy.provider_country_suffix;
+        let countryCodeStatus = proxy.country_code_status;
+
+        let newProxyCountry = country;
+        if (countryCodeStatus === "lower") {
+            newProxyCountry = newProxyCountry.toLowerCase();
+        } else {
+            newProxyCountry = newProxyCountry.toUpperCase();
+        }
+
+        if (newProxySuffix) {
+            newProxyUsername = newProxyUsername + newProxySuffix.replace("{country_code}", newProxyCountry);
+        }
+
+        newProxy.id = newProxy.id + "-" + newProxyCountry;
+        newProxy.username = newProxyUsername;
+        newProxy.country = newProxyCountry;
+
+        return newProxy;
+    }
+
+    /**
+     * Select a proxy with preference for South Korea
+     * @param {Array} excludeProxyIds - List of proxy IDs to exclude
+     * @returns {Object|null} Selected proxy or null if none available
+     */
+    selectProxy(available, excludeProxyIds = []) {
+        const availableProxies = available.filter(
+            proxy => {
+                if (!proxy.active) {
+                    return false;
+                }
+                // const failures = this.proxyFailures.get(proxy.id) || 0;
+                // if (failures >= this.maxFailures) {
+                //     return false;
+                // }
+                if (excludeProxyIds.includes(proxy.id)) {
+                    return false;
+                }
+                return true;
+            }
+        );
+
+        if (availableProxies.length === 0) {
+            logger.warn('No available proxies found');
+            return null;
+        }
+
+        // Prefer South Korea proxies
+        const koreanProxies = availableProxies.filter(proxy => proxy.country === 'KR');
+
+        let selectedProxy;
+        if (koreanProxies.length > 0) {
+            selectedProxy = koreanProxies[Math.floor(Math.random() * koreanProxies.length)];
+            logger.info(`Selected Korean proxy: ${selectedProxy.id}`);
+        } else if (availableProxies.length > 0) {
+            selectedProxy = availableProxies[Math.floor(Math.random() * availableProxies.length)];
+            logger.info(`Selected proxy: ${selectedProxy.id} (${selectedProxy.country})`);
+        } else {
+            selectedProxy = this.proxies.find(proxy => proxy.country === 'Other');
+            logger.info(`Selected proxy: ${selectedProxy.id} (${selectedProxy.country})`);
+        }
+
+        return selectedProxy;
+    }
+
+    /**
+     * Create proxy agent for HTTP requests
+     * @param {Object} proxy - Proxy configuration
+     * @returns {Object} Proxy agent
+     */
+    createProxyAgent(proxy) {
+        // Ensure port is a number to avoid "Bad Port" error
+        const port = parseInt(proxy.port, 10);
+        if (isNaN(port) || port < 1 || port > 65535) {
+            throw new Error(`Invalid port number: ${proxy.port}`);
+        }
+
+        // Create proxy URL with proper encoding to handle special characters
+        const encodedUsername = encodeURIComponent(proxy.username);
+        const encodedPassword = encodeURIComponent(proxy.password);
+        const proxyUrl = `${proxy.type}://${encodedUsername}:${encodedPassword}@${proxy.host}:${port}`;
+
+        console.log(`Creating proxy agent for ${proxy.id}: ${proxy.type}://${proxy.host}:${port}`);
+
+        // Create agent options with CA certificate if specified
+        const agentOptions = {};
+
+        // Configure SSL options to handle self-signed certificates
+        if (proxy.use_ca_cert) {
+            agentOptions.rejectUnauthorized = true; // Strict SSL with CA
+        } else {
+            // For proxies without CA cert, allow self-signed certificates
+            agentOptions.rejectUnauthorized = false;
+        }
+
+        // Additional SSL options for better compatibility
+        // agentOptions.secureOptions = 0; // Disable SSL verification for self-signed certs
+
+        try {
+            let proxyAgent;
+
+            // Create proxy-specific options that include SSL settings
+            const proxyOptions = {
+                proxy: proxyUrl,
+                proxyConnectOptions: {
+                    rejectUnauthorized: agentOptions.rejectUnauthorized
+                },
+                keepAlive: true,
+                keepAliveMsecs: 1000,
+                maxSockets: 256,
+                maxFreeSockets: 256,
+                scheduling: 'lifo',
+            };
+
+            // Log proxy creation for debugging SSL issues
+            console.log(`Creating proxy agent for ${proxy.id} with SSL rejectUnauthorized: ${proxyOptions.rejectUnauthorized}`);
+
+            switch (proxy.type) {
+                case 'http':
+                    proxyAgent = new HttpsProxyAgent(proxyOptions);
+                    console.log("proxyAgent", proxyUrl);
+                    console.log("proxyOptions", proxyOptions);
+                    break;
+                case 'https':
+                    proxyAgent = new HttpsProxyAgent(proxyOptions);
+                    console.log("proxyAgents", proxyAgent);
+                    break;
+                case 'socks4':
+                case 'socks5':
+                    proxyAgent = new SocksProxyAgent(proxyUrl, proxyOptions);
+                    break;
+                default:
+                    throw new Error(`Unsupported proxy type: ${proxy.type}`);
+            }
+
+            console.log(`Successfully created proxy agent for ${proxy.id}`);
+            return proxyAgent;
+        } catch (error) {
+            console.error(`Failed to create proxy agent for ${proxy.id}:`, error.message);
+            logger.error(`Failed to create proxy agent for ${proxy.id}:`, error);
+            throw error;
+        }
+    }
+
+    /**
+     * Get proxy configuration for Puppeteer
+     * @param {Object} proxy - Proxy configuration
+     * @returns {Object} Puppeteer proxy config
+     */
+    getPuppeteerProxyConfig(proxy) {
+        // Ensure port is a number to avoid "Bad Port" error
+        const port = parseInt(proxy.port, 10);
+        if (isNaN(port) || port < 1 || port > 65535) {
+            throw new Error(`Invalid port number: ${proxy.port}`);
+        }
+
+        return {
+            server: `${proxy.host}:${port}`,
+            username: proxy.username,
+            password: proxy.password
+        };
+    }
+
+    /**
+     * Mark proxy as failed
+     * @param {string} proxyId - Proxy ID
+     */
+    markProxyAsFailed(proxyId) {
+        const currentFailures = this.proxyFailures.get(proxyId) || 0;
+        this.proxyFailures.set(proxyId, currentFailures + 1);
+
+        logger.warn(`Proxy ${proxyId} failed. Total failures: ${currentFailures + 1}`);
+
+        if (currentFailures + 1 >= this.maxFailures) {
+            logger.error(`Proxy ${proxyId} disabled due to max failures`);
+        }
+    }
+
+    /**
+     * Reset proxy failures (useful for periodic cleanup)
+     */
+    resetProxyFailures() {
+        this.proxyFailures.clear();
+        logger.info('Proxy failures reset');
+    }
+
+    /**
+     * Get proxy statistics
+     * @returns {Object} Proxy statistics
+     */
+    getProxyStats() {
+        const availableProxies = this.getAvailableProxies();
+        const koreanProxies = availableProxies.filter(proxy => proxy.country === 'KR');
+
+        return {
+            totalProxies: this.proxies.length,
+            availableProxies: availableProxies.length,
+            koreanProxies: koreanProxies.length,
+            failedProxies: Array.from(this.proxyFailures.entries()).filter(([_, failures]) => failures >= this.maxFailures).length,
+            currentGMTHour: this.getCurrentGMTHour()
+        };
+    }
+}
+
+export default ProxyManager; 

@@ -1,0 +1,401 @@
+import ProxyManager from './ProxyManager.js';
+import StrategyFactory from '../strategies/StrategyFactory.js';
+import RedisService from './RedisService.js';
+import LoggingService from './LoggingService.js';
+import LogObject from '../utils/LogObject.js';
+import browserPoolManager from './BrowserPoolManager.js';
+import config from '../../config/config.js';
+import logger from '../utils/logger.js';
+
+class CrawlerService {
+    constructor() {
+        this.proxyManager = new ProxyManager();
+        this.strategyFactory = new StrategyFactory();
+        this.redisService = new RedisService();
+        this.loggingService = new LoggingService();
+        this.maxRetries = config.worker.maxRetries;
+        this.retryDelay = config.worker.retryDelay;
+    }
+
+    /**
+     * Initialize the crawler service
+     */
+    async initialize() {
+        try {
+            await this.redisService.connect();
+            logger.info('CrawlerService initialized successfully');
+        } catch (error) {
+            logger.error('Failed to initialize CrawlerService:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * Main crawling method (HTTP retry is handled internally by strategy)
+     * @param {string} requestId - Request ID
+     * @param {string} url - URL to crawl
+     * @returns {Promise<Object>} Crawling result
+     */
+    async crawl(requestId, url) {
+        const logObject = new LogObject(requestId, url);
+        const proxyManager = new ProxyManager();
+
+        try {
+            // Set initial status
+            await this.redisService.setJobStatus(requestId, 'in_progress');
+            logObject.addStep('job_started', { requestId, url });
+
+            // Get appropriate strategy
+            const availableProxies = proxyManager.getAvailableProxiesByCountry(["KR", "JP", "VN"]);
+            const strategy = this.strategyFactory.getStrategy(url, proxyManager, availableProxies);
+            if (!strategy) {
+                throw new Error(`No strategy found for URL: ${url}`);
+            }
+
+            logObject.addStep('strategy_selected', { strategy: strategy.domain });
+
+            // Perform crawling (strategy handles HTTP retry internally)
+            const result = await strategy.crawl(url, logObject);
+
+            if (result.success) {
+                // Success
+                await this.redisService.setJobStatus(requestId, 'done', { data: result.data });
+                await this.redisService.storeResult(requestId, result.data);
+
+                logObject.complete('success', result.data);
+                this.loggingService.sendLogAsync(logObject);
+
+                return {
+                    success: true,
+                    data: result.data,
+                    status: 'done'
+                };
+            } else {
+                logObject.error({ error: result.error });
+                this.loggingService.sendLogAsync(logObject);
+
+                return {
+                    success: false,
+                    status: 'error',
+                    error: 'Crawling failed'
+                };
+
+                // Mark proxy as failed if it was a proxy issue
+                this.proxyManager.markProxyAsFailed(proxy.id);
+
+                // Crawling failed - add to queue for potential worker processing
+                logObject.addStep('crawl_failed', { error: result.error });
+
+                const queueJob = {
+                    request_id: requestId,
+                    url: url,
+                    home_url: strategy.getHomeUrl(),
+                    retries: 0, // Worker will handle separately
+                    timestamp: new Date()
+                };
+
+                // this.redisService.addJobToQueue(queueJob);
+                await this.redisService.setJobStatus(requestId, 'queued');
+
+                logObject.complete('queued', { error: result.error });
+                this.loggingService.sendLogAsync(logObject);
+
+                return {
+                    success: false,
+                    status: 'queued',
+                    error: result.error
+                };
+            }
+
+        } catch (error) {
+            logger.error('Crawling failed:', error);
+
+            await this.redisService.setJobStatus(requestId, 'error', { error: error.message });
+
+            logObject.error({ error: error.message, stack: error.stack });
+            this.loggingService.sendLogAsync(logObject);
+
+            return {
+                success: false,
+                status: 'error',
+                error: error.message
+            };
+        }
+    }
+
+    /**
+     * Get job status
+     * @param {string} requestId - Request ID
+     * @returns {Promise<Object>} Job status
+     */
+    async getJobStatus(requestId) {
+        try {
+            const status = await this.redisService.getJobStatus(requestId);
+            if (!status) {
+                return { status: 'not_found' };
+            }
+
+            const result = await this.redisService.getResult(requestId);
+            return {
+                ...status,
+                data: result
+            };
+        } catch (error) {
+            logger.error('Failed to get job status:', error);
+            return { status: 'error', error: error.message };
+        }
+    }
+
+    /**
+     * Process queued job from Redis (for browser-only crawling)
+     * @param {Object} job - Job data from queue
+     * @returns {Promise<Object>} Processing result
+     */
+    async processQueuedJobWithBrowser(job, proxy) {
+        const { request_id, url, home_url } = job;
+        const logObject = new LogObject(request_id, url);
+
+        try {
+            logObject.addStep('queued_job_started', { requestId: request_id, url, home_url });
+
+            // Update status
+            await this.redisService.setJobStatus(request_id, 'in_progress');
+
+            // Get strategy
+            const strategy = this.strategyFactory.getStrategy(url);
+            if (!strategy) {
+                throw new Error(`No strategy found for URL: ${url}`);
+            }
+
+            logObject.addStep('strategy_selected', { strategy: strategy.domain });
+
+            // Select proxy          
+            if (!proxy) {
+                throw new Error('No available proxies');
+            }
+
+            logObject.addStep('proxy_selected', { proxyId: proxy.id, country: proxy.country });
+
+            // Perform browser-only crawling
+            const result = await strategy.crawlWithBrowserOnly(url, proxy, logObject);
+
+            if (result.success) {
+                // Success
+                await this.redisService.setJobStatus(request_id, 'done', { data: result.data });
+                await this.redisService.storeResult(request_id, result.data);
+
+                logObject.complete('success', result.data);
+                this.loggingService.sendLogAsync(logObject);
+
+                return {
+                    success: true,
+                    data: result.data
+                };
+            } else {
+                // Mark proxy as failed
+                this.proxyManager.markProxyAsFailed(proxy.id);
+
+                // Browser crawl failed - mark as failed
+                await this.redisService.setJobStatus(request_id, 'failed', { error: result.error });
+
+                logObject.error({ error: result.error });
+                this.loggingService.sendLogAsync(logObject);
+
+                return {
+                    success: false,
+                    error: result.error
+                };
+            }
+
+        } catch (error) {
+            logger.error('Failed to process queued job with browser:', error);
+
+            // Mark as failed
+            await this.redisService.setJobStatus(request_id, 'failed', { error: error.message });
+
+            logObject.error({ error: error.message });
+            this.loggingService.sendLogAsync(logObject);
+
+            return {
+                success: false,
+                error: error.message
+            };
+        }
+    }
+
+    /**
+     * Process queued job from Redis (legacy - HTTP + Browser fallback)
+     * @param {Object} job - Job data from queue
+     * @returns {Promise<Object>} Processing result
+     */
+    async processQueuedJob(job) {
+        const { request_id, url, home_url } = job;
+        const logObject = new LogObject(request_id, url);
+
+        try {
+            logObject.addStep('queued_job_started', { requestId: request_id, url, home_url });
+
+            // Update status
+            await this.redisService.setJobStatus(request_id, 'in_progress');
+
+            // Get strategy
+            const strategy = this.strategyFactory.getStrategy(url);
+            if (!strategy) {
+                throw new Error(`No strategy found for URL: ${url}`);
+            }
+
+            logObject.addStep('strategy_selected', { strategy: strategy.domain });
+
+            // Select proxy
+            const proxy = this.proxyManager.selectProxy();
+            if (!proxy) {
+                throw new Error('No available proxies');
+            }
+
+            logObject.addStep('proxy_selected', { proxyId: proxy.id, country: proxy.country });
+
+            // Perform crawling (HTTP only now)
+            const result = await strategy.crawl(url, proxy, logObject);
+
+            if (result.success) {
+                // Success
+                await this.redisService.setJobStatus(request_id, 'done', { data: result.data });
+                await this.redisService.storeResult(request_id, result.data);
+
+                logObject.complete('success', result.data);
+                this.loggingService.sendLogAsync(logObject);
+
+                return {
+                    success: true,
+                    data: result.data
+                };
+            } else {
+                // Mark proxy as failed
+                this.proxyManager.markProxyAsFailed(proxy.id);
+
+                await this.redisService.setJobStatus(request_id, 'error', { error: result.error });
+
+                logObject.error({ error: result.error });
+                this.loggingService.sendLogAsync(logObject);
+
+                return {
+                    success: false,
+                    error: result.error
+                };
+            }
+        } catch (error) {
+            logger.error('Failed to process queued job:', error);
+
+            await this.redisService.setJobStatus(request_id, 'error', { error: error.message });
+
+            logObject.error({ error: error.message });
+            this.loggingService.sendLogAsync(logObject);
+
+            return {
+                success: false,
+                error: error.message
+            };
+        }
+    }
+
+    /**
+ * Get crawler statistics
+ * @returns {Object} Statistics
+ */
+    async getStats() {
+        try {
+            const queueLength = await this.redisService.getQueueLength();
+            const proxyStats = this.proxyManager.getProxyStats();
+            const browserPoolStats = browserPoolManager.getStats();
+
+            return {
+                queueLength,
+                proxyStats,
+                browserPoolStats,
+                strategies: this.strategyFactory.getAllStrategies().map(s => s.domain)
+            };
+        } catch (error) {
+            logger.error('Failed to get stats:', error);
+            return { error: error.message };
+        }
+    }
+
+    /**
+ * Health check
+ * @returns {Object} Health status
+ */
+    async healthCheck() {
+        try {
+            const redisHealth = await this.redisService.healthCheck();
+            const loggingHealth = await this.loggingService.healthCheck();
+            const browserPoolHealth = await browserPoolManager.healthCheck();
+
+            return {
+                redis: redisHealth,
+                logging: loggingHealth,
+                browserPool: browserPoolHealth,
+                proxies: this.proxyManager.getProxyStats(),
+                overall: redisHealth && loggingHealth && browserPoolHealth.healthy
+            };
+        } catch (error) {
+            logger.error('Health check failed:', error);
+            return {
+                redis: false,
+                logging: false,
+                browserPool: null,
+                proxies: null,
+                overall: false,
+                error: error.message
+            };
+        }
+    }
+
+    /**
+ * Cleanup resources
+ */
+    async cleanup() {
+        try {
+            await this.redisService.disconnect();
+            await browserPoolManager.shutdown();
+            logger.info('CrawlerService cleanup completed');
+        } catch (error) {
+            logger.error('Failed to cleanup CrawlerService:', error);
+        }
+    }
+
+    /**
+     * Delay helper function
+     * @param {number} ms - Milliseconds to delay
+     */
+    delay(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    /**
+     * Cancel job by request_id
+     * @param {string} requestId - Request ID to cancel
+     * @returns {Promise<Object>} Cancel result
+     */
+    async cancelJob(requestId) {
+        try {
+            const result = await this.redisService.cancelJob(requestId);
+
+            if (result.success) {
+                logger.info(`Job ${requestId} cancelled successfully`);
+            } else {
+                logger.warn(`Failed to cancel job ${requestId}: ${result.error}`);
+            }
+
+            return result;
+        } catch (error) {
+            logger.error('Failed to cancel job:', error);
+            return {
+                success: false,
+                error: error.message,
+                status: 'error'
+            };
+        }
+    }
+}
+
+export default CrawlerService; 

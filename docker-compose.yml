@@ -1,0 +1,74 @@
+version: '3.8'
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: toktak-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    restart: unless-stopped
+    networks:
+      - toktak-network
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: toktak-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: toktak
+      RABBITMQ_DEFAULT_PASS: toktak123
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    restart: unless-stopped
+    networks:
+      - toktak-network
+
+  app:
+    build: .
+    container_name: toktak-app
+    ports:
+      - "3000:3000"
+    depends_on:
+      - redis
+      - rabbitmq
+    environment:
+      - NODE_ENV=production
+      - REDIS_URL=redis://redis:6379
+      - RABBITMQ_URL=amqp://toktak:toktak123@rabbitmq:5672
+    volumes:
+      - ./src:/app/src
+      - ./config:/app/config
+    networks:
+      - toktak-network
+    restart: unless-stopped
+
+  worker:
+    build: .
+    container_name: toktak-worker
+    depends_on:
+      - redis
+      - rabbitmq
+    environment:
+      - NODE_ENV=production
+      - REDIS_URL=redis://redis:6379
+      - RABBITMQ_URL=amqp://toktak:toktak123@rabbitmq:5672
+    volumes:
+      - ./src:/app/src
+      - ./config:/app/config
+    command: node src/worker.js
+    networks:
+      - toktak-network
+    restart: unless-stopped
+
+volumes:
+  redis_data:
+  rabbitmq_data:
+
+networks:
+  toktak-network:
+    driver: bridge 

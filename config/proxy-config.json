@@ -1,0 +1,569 @@
+{
+    "proxy_settings": {
+        "rotation_enabled": true,
+        "south_korea_preference": true,
+        "max_failures": 1,
+        "business_hours": {
+            "start": "09:00",
+            "end": "23:30",
+            "timezone": "GMT"
+        },
+        "retry_settings": {
+            "max_retries": 2,
+            "retry_delay": 1000
+        }
+    },
+    "proxy_GMT_by_countries": {
+        "dataimpule": {
+            "GMT-11:00": [
+                "AS"
+            ],
+            "GMT-06:00": [
+                "CA",
+                "CR"
+            ],
+            "GMT-05:00": [
+                "EC",
+                "CO",
+                "HN",
+                "PA",
+                "PE"
+            ],
+            "GMT-04:00": [
+                "AI",
+                "AG",
+                "AW",
+                "BS",
+                "BB",
+                "BM",
+                "BQ",
+                "CU",
+                "CW",
+                "DM",
+                "DO",
+                "EC",
+                "GL",
+                "GP",
+                "GY",
+                "HT",
+                "JM",
+                "KY",
+                "LC",
+                "MQ",
+                "PR",
+                "SV",
+                "SX",
+                "TC",
+                "US",
+                "VG",
+                "VI"
+            ],
+            "GMT-03:00": [
+                "AR",
+                "BR",
+                "PY",
+                "UY"
+            ],
+            "GMT-02:00": [
+                "BR(Noronha)"
+            ],
+            "GMT-01:00": [
+                "CV"
+            ],
+            "GMT+00:00": [
+                "BF",
+                "CI",
+                "CF",
+                "GM",
+                "GN",
+                "GW",
+                "IE",
+                "IS",
+                "ML",
+                "MR",
+                "NE",
+                "NG",
+                "PT",
+                "RE",
+                "SH",
+                "SL",
+                "SN",
+                "ST",
+                "TG",
+                "GB"
+            ],
+            "GMT+01:00": [
+                "AD",
+                "AL",
+                "AO",
+                "BA",
+                "BE",
+                "BG",
+                "BJ",
+                "CM",
+                "CD",
+                "CG",
+                "CH",
+                "CZ",
+                "DE",
+                "DK",
+                "ES",
+                "FR",
+                "HR",
+                "HU",
+                "IE",
+                "IT",
+                "LB",
+                "LU",
+                "ME",
+                "MT",
+                "MC",
+                "NL",
+                "NO",
+                "PL",
+                "RS",
+                "SE",
+                "SI",
+                "SK"
+            ],
+            "GMT+02:00": [
+                "AT",
+                "AZ",
+                "BG",
+                "BY",
+                "CY",
+                "EE",
+                "FI",
+                "GE",
+                "GR",
+                "IL",
+                "JO",
+                "KG",
+                "LB",
+                "LT",
+                "LV",
+                "MA",
+                "MD",
+                "RO",
+                "RU",
+                "SA",
+                "SY",
+                "TZ",
+                "TR",
+                "UA",
+                "ZA"
+            ],
+            "GMT+03:00": [
+                "BH",
+                "IQ",
+                "KW",
+                "OM",
+                "QA",
+                "RU",
+                "SO",
+                "YE"
+            ],
+            "GMT+03:30": [
+                "IR"
+            ],
+            "GMT+04:00": [
+                "AM",
+                "AZ",
+                "AE",
+                "OM",
+                "RE",
+                "SC"
+            ],
+            "GMT+04:30": [
+                "AF"
+            ],
+            "GMT+05:00": [
+                "BD",
+                "BT",
+                "PK",
+                "UZ"
+            ],
+            "GMT+05:30": [
+                "IN",
+                "LK"
+            ],
+            "GMT+05:45": [
+                "NP"
+            ],
+            "GMT+06:00": [
+                "BD",
+                "BT",
+                "KG"
+            ],
+            "GMT+06:30": [
+                "MM"
+            ],
+            "GMT+07:00": [
+                "VN",
+                "KH",
+                "LA",
+                "TH",
+                "ID",
+                "SG"
+            ],
+            "GMT+08:00": [
+                "CN",
+                "HK",
+                "MO",
+                "MY",
+                "PH",
+                "SG",
+                "TW"
+            ],
+            "GMT+09:00": [
+                "JP",
+                "KR"
+            ],
+            "GMT+09:30": [
+                "AU"
+            ],
+            "GMT+10:00": [
+                "AU",
+                "PG",
+                "GU"
+            ],
+            "GMT+11:00": [
+                "FM",
+                "NC",
+                "SB",
+                "VU"
+            ],
+            "GMT+12:00": [
+                "FJ",
+                "MH",
+                "NZ"
+            ]
+        },
+        "webshare": {
+            "GMT-06:00": [
+                "CR",
+                "MX"
+            ],
+            "GMT-05:00": [
+                "CA",
+                "US"
+            ],
+            "GMT-04:00": [
+                "CL"
+            ],
+            "GMT-03:00": [
+                "BR"
+            ],
+            "GMT-02:00": [
+                "AL",
+                "AT",
+                "CZ",
+                "DK",
+                "EE",
+                "FI",
+                "HU",
+                "NL",
+                "NO",
+                "PL",
+                "RS",
+                "SE",
+                "SI",
+                "CH"
+            ],
+            "GMT-01:00": [
+                "PT"
+            ],
+            "GMT+01:00": [
+                "GB"
+            ],
+            "GMT+02:00": [
+                "AL",
+                "AT",
+                "CZ",
+                "DK",
+                "EE",
+                "FI",
+                "HU",
+                "MT",
+                "NL",
+                "NO",
+                "PL",
+                "RS",
+                "SK",
+                "SI",
+                "SE",
+                "CH",
+                "ZA",
+                "FR",
+                "ES",
+                "DE",
+                "IT"
+            ],
+            "GMT+03:00": [
+                "AR",
+                "CY",
+                "EG",
+                "GR",
+                "LV",
+                "RO",
+                "TR",
+                "UA"
+            ],
+            "GMT+08:00": [
+                "SG"
+            ],
+            "GMT+09:00": [
+                "JP",
+                "PW",
+                "TL"
+            ],
+            "GMT+10:00": [
+                "AU",
+                "GU"
+            ],
+            "GMT+11:00": [
+                "FM",
+                "SB",
+                "VU",
+                "NC"
+            ],
+            "GMT+12:00": [
+                "NZ",
+                "MH"
+            ]
+        },
+        "decodo": {
+            "GMT-12:00": []
+        },
+        "brightdata": {
+            "GMT-12:00": [
+                "US",
+                "UM",
+                "UM",
+                "UM",
+                "UM"
+            ],
+            "GMT-11:00": [
+                "AS",
+                "UM",
+                "UM",
+                "UM",
+                "UM"
+            ],
+            "GMT-10:00": [
+                "US",
+                "FR",
+                "NF",
+                "PF",
+                "US"
+            ],
+            "GMT-09:00": [
+                "US",
+                "US",
+                "US",
+                "US",
+                "US"
+            ],
+            "GMT-08:00": [
+                "US",
+                "US",
+                "CA",
+                "CA",
+                "US"
+            ],
+            "GMT-07:00": [
+                "US",
+                "CA",
+                "MX",
+                "MX",
+                "MX"
+            ],
+            "GMT-06:00": [
+                "US",
+                "MX",
+                "CR",
+                "GT",
+                "HN"
+            ],
+            "GMT-05:00": [
+                "US",
+                "CA",
+                "CO",
+                "PA",
+                "PE"
+            ],
+            "GMT-04:00": [
+                "BS",
+                "BB",
+                "AG",
+                "BZ",
+                "DO"
+            ],
+            "GMT-03:00": [
+                "BR",
+                "AR",
+                "UY",
+                "PY",
+                "SR"
+            ],
+            "GMT-02:00": [
+                "BR",
+                "GL",
+                "BR",
+                "UM",
+                "UM"
+            ],
+            "GMT-01:00": [
+                "CV",
+                "AO",
+                "IC",
+                "PT",
+                "PT"
+            ],
+            "GMT+00:00": [
+                "GB",
+                "IE",
+                "IS",
+                "BF",
+                "CI"
+            ],
+            "GMT+01:00": [
+                "DE",
+                "FR",
+                "IT",
+                "ES",
+                "GR"
+            ],
+            "GMT+02:00": [
+                "ZA",
+                "EG",
+                "FI",
+                "RO",
+                "UA"
+            ],
+            "GMT+03:00": [
+                "RU",
+                "SA",
+                "QA",
+                "TR",
+                "KE"
+            ],
+            "GMT+04:00": [
+                "AE",
+                "OM",
+                "AZ",
+                "GE",
+                "SC"
+            ],
+            "GMT+05:00": [
+                "PK",
+                "UZ",
+                "TM",
+                "MV",
+                "AF"
+            ],
+            "GMT+06:00": [
+                "BD",
+                "KG",
+                "KZ",
+                "MN",
+                "BT"
+            ],
+            "GMT+07:00": [
+                "VN",
+                "TH",
+                "KH",
+                "LA",
+                "ID"
+            ],
+            "GMT+08:00": [
+                "CN",
+                "SG",
+                "HK",
+                "MY",
+                "PH"
+            ],
+            "GMT+09:00": [
+                "JP",
+                "KR",
+                "ID",
+                "RU",
+                "TL"
+            ],
+            "GMT+10:00": [
+                "AU",
+                "PG",
+                "GU",
+                "RU",
+                "SB"
+            ],
+            "GMT+11:00": [
+                "FM",
+                "NC",
+                "VU",
+                "SB",
+                "KI"
+            ],
+            "GMT+12:00": [
+                "NZ",
+                "FJ",
+                "MH",
+                "TV",
+                "WS"
+            ]
+        },
+        "proxyscrape": {
+            "GMT-12:00": []
+        }
+    },
+    "proxies": [
+        {
+            "id": "brightdata-proxy",
+            "host": "brd.superproxy.io",
+            "port": 33335,
+            "username": "brd-customer-hl_8019b21f-zone-scraping_browser2",
+            "password": "wyfmhy3tqffj",
+            "provider": "brightdata",
+            "provider_country_suffix": "-country-{country_code}",
+            "country_code_status": "lower",
+            "type": "http",
+            "active": true,
+            "use_browser_pool": false,
+            "description": "Brightdata HTTP proxy",
+            "use_ca_cert": true,
+            "ca_cert_path": "config/ca_cert.crt"
+        },
+        {
+            "id": "dataimpulse-proxy",
+            "host": "gw.dataimpulse.com",
+            "port": 823,
+            "username": "27222558ddfa5c9d6449__cr",
+            "password": "69271afa03d6c430",
+            "provider": "dataimpulse",
+            "provider_country_suffix": ".{country_code}",
+            "country_code_status": "lower",
+            "use_browser_pool": true,
+            "type": "http",
+            "active": true,
+            "description": "HTTP proxy",
+            "use_ca_cert": false,
+            "ca_cert_path": ""
+        },
+        {
+            "id": "webshare-proxy",
+            "host": "p.webshare.io",
+            "port": 80,
+            "username": "hekqlibd",
+            "password": "llv12cujeqjr",
+            "provider": "webshare",
+            "provider_country_suffix": "-{country_code}-rotate",
+            "country_code_status": "upper",
+            "use_browser_pool": true,
+            "type": "http",
+            "active": true,
+            "description": "HTTP proxy",
+            "use_ca_cert": false,
+            "ca_cert_path": ""
+        }
+    ]
+}
