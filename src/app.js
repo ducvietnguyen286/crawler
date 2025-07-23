@@ -6,13 +6,14 @@ import Joi from 'joi';
 import config from '../config/config.js';
 import logger from './utils/logger.js';
 import CrawlerService from './services/CrawlerService.js';
+import SimpleIPNotifier from './services/SimpleIPNotifier.js';
 
 const app = express();
 const port = config.server.port;
 
 // Initialize services
 const crawlerService = new CrawlerService();
-
+const globalIPNotifier = new SimpleIPNotifier();
 // Middleware
 app.use(helmet());
 app.use(cors());
@@ -209,6 +210,28 @@ app.get('/api/health', async (req, res) => {
         });
     }
 });
+/**
+ * GET /api/simple-blocked-ips
+ * Get simple blocked IPs status (Task 8)
+ */
+app.get('/api/simple-blocked-ips', async (req, res) => {
+    try {
+        const data = globalIPNotifier.getBlockedIPs();
+        
+        res.json({
+            status: 'success',
+            message: 'Task 8 - Simple IP blocking notifications',
+            data: data,
+            timestamp: new Date()
+        });
+    } catch (error) {
+        res.status(500).json({
+            status: 'error',
+            error: error.message
+        });
+    }
+});
+
 
 /**
  * Error handling middleware

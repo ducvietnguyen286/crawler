@@ -3,7 +3,7 @@ import * as cheerio from 'cheerio';
 import UserAgent from 'user-agents';
 import logger from '../utils/logger.js';
 import FileUtils from '../utils/file.js';
-
+import SimpleIPNotifier from './SimpleIPNotifier.js'; 
 
 class HttpCrawlerServiceAxios {
     constructor(proxyManager, availableProxies) {
@@ -21,6 +21,7 @@ class HttpCrawlerServiceAxios {
         this.proxyManager = proxyManager;
         this.availableProxies = availableProxies;
         this.axiosInstance = axios.create();
+        this.simpleIPNotifier = new SimpleIPNotifier();
     }
 
     /**
@@ -272,7 +273,9 @@ class HttpCrawlerServiceAxios {
     markProxyAsFailed(proxy, logObject) {
         if (proxy && proxy.id) {
             this.proxyManager.markProxyAsFailed(proxy.id);
-
+            
+            const error = new Error('Proxy marked as failed - potential IP blocking');
+            this.simpleIPNotifier.noticeBlockedIP(proxy, logObject, error);
             // Clear cached proxy agent if it matches failed proxy
             if (this.cachedProxy && this.cachedProxy.id === proxy.id) {
                 this.cachedProxyAgent = null;

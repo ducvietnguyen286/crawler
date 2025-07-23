@@ -4,6 +4,7 @@ import logger from '../utils/logger.js';
 import browserPoolManager from '../services/BrowserPoolManager.js';
 import HttpCrawlerServiceAxios from '../services/HttpCrawlerServiceAxios.js';
 import BehaviorExecutor from '../services/BehaviorExecutor.js';
+import SimpleIPNotifier from '../services/SimpleIPNotifier.js';
 
 class BaseCrawlerStrategy {
     constructor(proxyManager, availableProxies) {
@@ -17,6 +18,7 @@ class BaseCrawlerStrategy {
         this.availableProxies = availableProxies;
         this.httpCrawler = new HttpCrawlerServiceAxios(proxyManager, availableProxies);
         this.behaviorExecutor = new BehaviorExecutor();
+        this.simpleIPNotifier = new SimpleIPNotifier();
     }
 
     /**
@@ -729,6 +731,25 @@ class BaseCrawlerStrategy {
                 return shortUrl;
             }
         }
+    }
+
+    /**
+     * Simple IP blocking detection
+     * @param {Error} error - The error object to check
+     * @returns {boolean} True if the error indicates an IP blocking issue
+     */
+    isIPBlockingError(error) {
+        const errorMessage = error.message.toLowerCase();
+        const blockingIndicators = [
+            'status 403', 'status 429', 'status 406',
+            'blocked', 'forbidden', 'access denied',
+            'captcha', 'cloudflare', 'bot detection',
+            'rate limit', 'too many requests'
+        ];
+
+        return blockingIndicators.some(indicator => 
+            errorMessage.includes(indicator)
+        );
     }
 }
 
