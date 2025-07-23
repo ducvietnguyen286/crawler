@@ -106,8 +106,6 @@ class CoupangStrategy extends BaseCrawlerStrategy {
                 vendorItemId = urlObj.searchParams.get('vendorItemId');
             }
 
-            FileUtils.saveCheerioToFile($, logObject);
-
             if (!itemId || !vendorItemId || itemId == '' || vendorItemId == '') {
                 const streamingData = this.extractFromNextStreamingData($);
                 if (streamingData.itemId && streamingData.vendorItemId) {
@@ -360,14 +358,22 @@ class CoupangStrategy extends BaseCrawlerStrategy {
         return `https://m.coupang.com/vm/sdp/v3/mweb/products/${productId}/items/${itemId}/vendor-items/${vendorId}/btf?invalid=false&isFashion=true&freshProduct=false&memberEligible=true&src=&spec=&lptag=&ctag=&addtag=`
     }
 
+    /**
+     * Get API2 response
+     * @param {string} url - URL to access
+     * @param {Object} proxy - Proxy object
+     * @param {Object} logObject - Log object
+     * @param {number} retry - Retry count
+     * @returns {Promise<Object>} API2 response
+     */
     async getApi2Response(url, proxy, logObject, retry = 0) {
         try {
             logObject.addStep('api2_request_start', { url, retry });
 
             const response = await this.httpCrawler.crawlNotExtractData(url, proxy, logObject, this);
-            const btfContent = response.body;
+            const btfContent = response.data || response.body;
 
-            logObject.addStep('btf_response_received', { statusCode: response.status });
+            logObject.addStep('btf_response_received', { statusCode: response.status || response.statusCode });
 
             // Parse BTF content
             const result = this.parseBtfContent(btfContent);

@@ -4,6 +4,7 @@ import UserAgent from 'user-agents';
 import logger from '../utils/logger.js';
 import FileUtils from '../utils/file.js';
 import { CookieJar } from 'tough-cookie';
+import CloudscraperUtils from "../utils/CloudscraperUtils.cjs";
 
 
 class HttpCrawlerService {
@@ -21,6 +22,9 @@ class HttpCrawlerService {
         // ProxyManager instance for reuse
         this.proxyManager = proxyManager;
         this.availableProxies = availableProxies;
+        this.requestCounter = 0;
+        // CloudScraper utility for JavaScript challenges
+        this.cloudscraperUtils = new CloudscraperUtils();
     }
 
     /**
@@ -110,9 +114,11 @@ class HttpCrawlerService {
      * @param {Object} logObject - Log object for tracking
      * @returns {Promise<Object>} Crawling result
      */
-    async crawl(url, proxy, strategy, logObject) {
+    async crawl(url, proxy, strategy, logObject, attempt) {
         try {
             logObject.addStep('http_attempt_start', { url, proxy: proxy?.id });
+
+            this.requestCounter = attempt;
 
             // Set appropriate UserAgent based on strategy
             this.setUserAgentForStrategy(strategy);
@@ -126,6 +132,7 @@ class HttpCrawlerService {
                 userAgent: this.currentUserAgentString,
                 isMobile: strategy?.isMobile || false,
                 proxyAvailable: proxy ? this.isProxyAvailable(proxy) : false,
+                attemptNumber: attempt,
                 reason: 'Caching proxy and config for session consistency'
             });
 
@@ -153,7 +160,7 @@ class HttpCrawlerService {
 
             logObject.addStep('response_host_extracted', { responseHost });
 
-            // FileUtils.saveHtmlToFile(url, response, logObject);
+            // FileUtils.saveHtmlToFile('crawl', response, logObject);
 
             logObject.addStep('http_request_success', {
                 statusCode: response.statusCode,
@@ -322,11 +329,14 @@ class HttpCrawlerService {
      */
     async makeHttpRequest(url, gotConfig, logObject) {
         try {
+            logObject.addStep('http_request_attempt', {
+                requestNumber: this.requestCounter,
+                usingProxy: !!(gotConfig.agent && (gotConfig.agent.https || gotConfig.agent.http)),
+                url: url
+            });
+
             // First attempt with original config
             const response = await got.get(url, gotConfig);
-
-            console.log("makeHttpRequestURL", url);
-            console.log("makeHttpRequestData", response.body);
 
             // Cache proxy agent after successful request
             this.cacheProxyAgentAfterSuccess(gotConfig);
@@ -474,10 +484,15 @@ class HttpCrawlerService {
             decompress: true
         };
 
-        if (proxy && this.isProxyAvailable(proxy)) {
+        // Only use proxy from the second attempt onwards (attempt > 1)
+        if (this.requestCounter > 1 && proxy && this.isProxyAvailable(proxy)) {
             const agent = this.proxyManager.createProxyAgent(proxy);
             options.agent = { https: agent, http: agent };
-            logger.debug(`Got config with proxy agent for: ${proxy.id}`);
+            logger.debug(`Got config with proxy agent for: ${proxy.id} (attempt #${this.requestCounter})`);
+        } else if (this.requestCounter === 1) {
+            logger.debug(`First attempt - no proxy used (attempt #${this.requestCounter})`);
+        } else {
+            logger.debug(`No proxy available for attempt #${this.requestCounter}`);
         }
 
         return options;
@@ -566,7 +581,7 @@ class HttpCrawlerService {
         const jsonLdData = extractJsonLd();
 
         logObject.addStep('json_ld_data', {
-            jsonLdData: jsonLdData.length
+            jsonLdData: jsonLdData
         });
 
 
@@ -1068,7 +1083,7 @@ class HttpCrawlerService {
             // Make request to the redirect URL using the same config
             const response = await this.makeHttpRequest(redirectUrl, gotConfig, logObject);
 
-            // FileUtils.saveHtmlToFile(redirectUrl, response, logObject);
+            // FileUtils.saveHtmlToFile('follow-redirect', response, logObject);
 
             // Check if this is also a redirect page
             if (this.isJavaScriptRedirectPage(response.body)) {

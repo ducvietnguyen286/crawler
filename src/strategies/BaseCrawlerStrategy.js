@@ -409,7 +409,7 @@ class BaseCrawlerStrategy {
 
                 logObject.addStep('proxy_selected', { proxyId: proxy.id, country: proxy.country });
 
-                const httpResult = await this.httpCrawler.crawl(url, proxy, this, logObject);
+                const httpResult = await this.httpCrawler.crawl(url, proxy, this, logObject, attempt + 1);
 
                 if (httpResult.success) {
                     return {

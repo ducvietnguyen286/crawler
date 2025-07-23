@@ -3,6 +3,7 @@ import * as cheerio from 'cheerio';
 import UserAgent from 'user-agents';
 import logger from '../utils/logger.js';
 import FileUtils from '../utils/file.js';
+import CloudscraperUtils from "../utils/CloudscraperUtils.cjs";
 
 
 class HttpCrawlerServiceAxios {
@@ -21,6 +22,10 @@ class HttpCrawlerServiceAxios {
         this.proxyManager = proxyManager;
         this.availableProxies = availableProxies;
         this.axiosInstance = axios.create();
+        // Request counter to track requests
+        this.requestCounter = 0;
+        // CloudScraper utility for JavaScript challenges
+        this.cloudscraperUtils = new CloudscraperUtils();
     }
 
     /**
@@ -103,11 +108,15 @@ class HttpCrawlerServiceAxios {
      * @param {Object} proxy - Proxy configuration
      * @param {Object} strategy - Crawler strategy
      * @param {Object} logObject - Log object for tracking
+     * @param {number} attempt - Current attempt number (used as request counter)
      * @returns {Promise<Object>} Crawling result
      */
-    async crawl(url, proxy, strategy, logObject) {
+    async crawl(url, proxy, strategy, logObject, attempt) {
         try {
             logObject.addStep('http_attempt_start', { url, proxy: proxy?.id });
+
+            this.requestCounter = attempt;
+            console.log("crawlAttempt", attempt);
 
             // Set appropriate UserAgent based on strategy
             this.setUserAgentForStrategy(strategy);
@@ -121,27 +130,14 @@ class HttpCrawlerServiceAxios {
                 userAgent: this.currentUserAgentString,
                 isMobile: strategy?.isMobile || false,
                 proxyAvailable: proxy ? this.isProxyAvailable(proxy) : false,
+                attemptNumber: attempt,
                 reason: 'Caching proxy and config for session consistency'
             });
 
             // Make HTTP request with proper error handling
-            const response = await this.makeHttpRequest(url, axiosConfig, logObject);
+            let response = await this.makeHttpRequest(url, axiosConfig, logObject);
 
-            // Lấy ra request host trong response trả về
-            let responseHost = null;
-            try {
-                if (response && response.request && response.request.host) {
-                    responseHost = response.request.host;
-                } else if (response && response.config && response.config.headers && response.config.headers.host) {
-                    responseHost = response.config.headers.host;
-                }
-            } catch (e) {
-                // ignore
-            }
-
-            logObject.addStep('response_host_extracted', { responseHost });
-
-            // FileUtils.saveHtmlToFile(url, response, logObject);
+            // FileUtils.saveHtmlToFile('crawl', response, logObject);
 
             logObject.addStep('http_request_success', {
                 statusCode: response.status,
@@ -167,16 +163,29 @@ class HttpCrawlerServiceAxios {
                     reason: 'Page contains JavaScript redirect or anti-bot protection'
                 });
 
-                // Try to handle the redirect using cached session
-                const redirectResult = await this.handleJavaScriptRedirect(url, response.data, strategy, logObject);
+                const isChallenge = this.cloudscraperUtils.isJavaScriptChallenge(response.data, response.status);
+                console.log("crawlIsChallenge", isChallenge);
+                if (isChallenge) {
+                    console.log("crawlJavaScriptChallenge", 1);
+                    const challengeResponse = await this.bypassJavaScriptChallengeWithCloudscraper(url, axiosConfig, logObject);
+                    if (challengeResponse.success) {
+                        response = challengeResponse.response;
+                    }
+                }
 
-                if (redirectResult.success) {
-                    return redirectResult;
-                } else {
-                    // If redirect handling fails, continue with original data
-                    logObject.addStep('js_redirect_failed', {
-                        reason: 'Could not handle JavaScript redirect, continuing with original data'
-                    });
+                if (this.isJavaScriptRedirectPage(response.data)) {
+
+                    // Try to handle the redirect using cached session
+                    const redirectResult = await this.handleJavaScriptRedirect(url, response.data, strategy, logObject);
+
+                    if (redirectResult.success) {
+                        return redirectResult;
+                    } else {
+                        // If redirect handling fails, continue with original data
+                        logObject.addStep('js_redirect_failed', {
+                            reason: 'Could not handle JavaScript redirect, continuing with original data'
+                        });
+                    }
                 }
             }
 
@@ -186,7 +195,7 @@ class HttpCrawlerServiceAxios {
             // Extract data using strategy selectors and JSON-LD mapping
             logObject.addStep('start_data_extraction');
 
-            const productData = this.extractDataFromHtml($, strategy, url, logObject, responseHost);
+            const productData = this.extractDataFromHtml($, strategy, url, logObject);
 
             console.log("productData", productData);
 
@@ -310,18 +319,24 @@ class HttpCrawlerServiceAxios {
      */
     async makeHttpRequest(url, axiosConfig, logObject) {
         try {
+            logObject.addStep('http_request_attempt', {
+                requestNumber: this.requestCounter,
+                usingProxy: !!(axiosConfig.httpsAgent || axiosConfig.httpAgent),
+                url: url
+            });
+
             // First attempt with original config
             const response = await this.axiosInstance.get(url, axiosConfig);
 
             console.log("makeHttpRequestURL", url);
-            console.log("makeHttpRequestData", response.data);
 
             // Cache proxy agent after successful request
             this.cacheProxyAgentAfterSuccess(axiosConfig);
 
             return response;
         } catch (error) {
-            console.log("makeHttpRequest error", error);
+            console.log("makeHttpRequest error", error.message);
+
             // Handle redirect errors specifically
             if (error.message.includes('Maximum number of redirects exceeded') ||
                 (error.response && error.response.status >= 300 && error.response.status < 400)) {
@@ -398,6 +413,70 @@ class HttpCrawlerServiceAxios {
     }
 
     /**
+     * Bypass JavaScript challenge using CloudScraper
+     * @param {string} url - URL to bypass
+     * @param {Object} axiosConfig - Original axios configuration
+     * @param {Object} logObject - Log object for tracking
+     * @returns {Promise<Object>} Bypass result
+     */
+    async bypassJavaScriptChallengeWithCloudscraper(url, axiosConfig, logObject) {
+        try {
+            // Extract proxy configuration for CloudScraper
+            let proxy = null;
+            if (this.cachedProxy) {
+                proxy = this.cachedProxy;
+            }
+
+            // Create options for CloudScraper
+            const options = {
+                userAgent: this.currentUserAgentString,
+                headers: axiosConfig.headers,
+                timeout: 30000 // Longer timeout for challenges
+            };
+
+            logObject.addStep('cloudscraper_bypass_attempt', {
+                url: url,
+                proxy: proxy?.id,
+                userAgent: this.currentUserAgentString
+            });
+
+            // Use CloudScraper to bypass the challenge
+            const cloudscraperResponse = await this.cloudscraperUtils.bypassWithRetry(url, options, proxy);
+
+            logObject.addStep('cloudscraper_bypass_success', {
+                statusCode: cloudscraperResponse.statusCode,
+                contentLength: cloudscraperResponse.body ? cloudscraperResponse.body.length : 0
+            });
+
+            // Convert CloudScraper response to Axios-like response format
+            const axiosLikeResponse = {
+                status: cloudscraperResponse.statusCode,
+                statusText: 'OK',
+                headers: cloudscraperResponse.headers,
+                data: cloudscraperResponse.body,
+                config: axiosConfig,
+                request: {}
+            };
+
+            return {
+                success: true,
+                response: axiosLikeResponse
+            };
+
+        } catch (error) {
+            logObject.addStep('cloudscraper_bypass_error', {
+                error: error.message,
+                url: url
+            });
+
+            return {
+                success: false,
+                error: error.message
+            };
+        }
+    }
+
+    /**
      * Get error type for better debugging
      * @param {Error} error - Error object
      * @returns {string} Error type
@@ -456,11 +535,16 @@ class HttpCrawlerServiceAxios {
             responseType: responseType // Ensure we get text response
         };
 
-        if (proxy && this.isProxyAvailable(proxy)) {
+        // Only use proxy from the second attempt onwards (attempt > 1)
+        if (this.requestCounter > 1 && proxy && this.isProxyAvailable(proxy)) {
             const agent = this.proxyManager.createProxyAgent(proxy);
             options.httpAgent = agent;
             options.httpsAgent = agent;
-            logger.debug(`Axios config with proxy agent for: ${proxy.id}`);
+            logger.debug(`Axios config with proxy agent for: ${proxy.id} (attempt #${this.requestCounter})`);
+        } else if (this.requestCounter === 1) {
+            logger.debug(`First attempt - no proxy used (attempt #${this.requestCounter})`);
+        } else {
+            logger.debug(`No proxy available for attempt #${this.requestCounter}`);
         }
 
         return options;
@@ -475,7 +559,7 @@ class HttpCrawlerServiceAxios {
      * @param {string} responseHost - Response host
      * @returns {Object} Extracted product data
      */
-    extractDataFromHtml($, strategy, url, logObject, responseHost) {
+    extractDataFromHtml($, strategy, url, logObject) {
         const selectors = strategy.getSelectors();
         const domain = strategy.domain;
         const jsonLdMapping = strategy.getJsonLdMapping();
@@ -549,7 +633,7 @@ class HttpCrawlerServiceAxios {
         const jsonLdData = extractJsonLd();
 
         logObject.addStep('json_ld_data', {
-            jsonLdData: jsonLdData.length
+            jsonLdData: jsonLdData
         });
 
 
@@ -737,6 +821,7 @@ class HttpCrawlerServiceAxios {
             timeout: this.timeout,
             maxRedirects: this.maxRedirects,
             userAgent: this.userAgent.toString(),
+            requestCounter: this.requestCounter,
             proxyStats: proxyStats,
             cachedProxy: this.cachedProxy?.id || null,
             hasCachedAgent: !!this.cachedProxyAgent
@@ -917,6 +1002,7 @@ class HttpCrawlerServiceAxios {
                 const scriptContent = $(scripts[i]).html();
                 if (scriptContent) {
                     const redirectUrl = this.extractRedirectUrlFromScript(scriptContent, originalUrl);
+                    console.log("handleJavaScriptRedirectScriptRedirectUrl", redirectUrl);
                     if (redirectUrl) {
                         logObject.addStep('script_redirect_found', { redirectUrl });
                         return await this.followRedirect(redirectUrl, axiosConfig, strategy, logObject);
@@ -927,14 +1013,40 @@ class HttpCrawlerServiceAxios {
             // Try to make a request to the script sources to see if they contain redirect info
             const scriptSrcs = $('script[src]').map((i, el) => $(el).attr('src')).get();
             for (const src of scriptSrcs) {
+                if (originalUrl.includes('coupang.com')) {
+                    const isChallenge = this.cloudscraperUtils.isJavaScriptChallenge(originalUrl, 200);
+                    console.log("handleJavaScriptRedirectIsChallenge", isChallenge);
+                    if (isChallenge) {
+                        console.log("handleJavaScriptRedirectJavaScriptChallenge", 1);
+                        const challengeResponse = await this.bypassJavaScriptChallengeWithCloudscraper(originalUrl, html, strategy, logObject);
+                        if (challengeResponse.success) {
+                            console.log("handleJavaScriptRedirectJavaScriptChallengeSuccess", challengeResponse);
+                            return challengeResponse;
+                        }
+                    }
+                }
                 const scriptUrl = this.resolveUrl(originalUrl, src);
                 const scriptResponse = await this.makeHttpRequest(scriptUrl, axiosConfig, logObject);
                 try {
                     const redirectUrl = this.extractRedirectUrlFromScript(scriptResponse.data, originalUrl);
-                    console.log("redirectUrl", redirectUrl);
                     if (redirectUrl) {
                         logObject.addStep('external_script_redirect', { scriptUrl, redirectUrl });
                         return await this.followRedirect(redirectUrl, axiosConfig, strategy, logObject);
+                    } else {
+                        const $ = cheerio.load(scriptResponse.data);
+                        logObject.addStep('start_product_data_extraction_after_redirect');
+                        const productData = this.extractDataFromHtml($, strategy, originalUrl, logObject);
+                        logObject.addStep('product_data_extraction_after_redirect_done', {
+                            productData: productData
+                        });
+                        if (this.isValidProductData(productData)) {
+                            logObject.addStep('retry_success', { method: 'http' });
+                            return {
+                                success: true,
+                                data: productData,
+                                method: 'http'
+                            };
+                        }
                     }
                 } catch (scriptError) {
                     // Continue to next script if this one fails
@@ -1024,9 +1136,10 @@ class HttpCrawlerServiceAxios {
      * @param {Object} axiosConfig - Cached axios configuration
      * @param {Object} strategy - Crawler strategy
      * @param {Object} logObject - Log object for tracking
+     * @param {number} nestedCount - Number of nested redirects
      * @returns {Promise<Object>} Redirect result
      */
-    async followRedirect(redirectUrl, axiosConfig, strategy, logObject) {
+    async followRedirect(redirectUrl, axiosConfig, strategy, logObject, nestedCount = 0) {
         try {
             logObject.addStep('following_redirect', {
                 redirectUrl,
@@ -1037,21 +1150,64 @@ class HttpCrawlerServiceAxios {
                 maintainedProxy: (axiosConfig.httpsAgent || axiosConfig.httpAgent) ? 'yes' : 'no'
             });
 
+            console.log("followRedirectURL", redirectUrl);
+
             // Make request to the redirect URL using the same config
             const response = await this.makeHttpRequest(redirectUrl, axiosConfig, logObject);
 
-            // FileUtils.saveHtmlToFile(redirectUrl, response, logObject);
+            // const filePath = FileUtils.saveHtmlToFile('follow-redirect', response, logObject);
+            console.log("followRedirectFilePath", filePath);
 
             // Check if this is also a redirect page
             if (this.isJavaScriptRedirectPage(response.data)) {
+                console.log("folledRedirectNestedCount", nestedCount);
+
                 logObject.addStep('nested_redirect_detected', {
                     reason: 'Redirect URL also contains JavaScript redirect'
                 });
-                return {
-                    success: false,
-                    error: 'Nested JavaScript redirects not supported',
-                    method: 'http'
-                };
+
+                if (nestedCount > 3) {
+                    logObject.addStep('nested_redirect_not_supported', {
+                        reason: 'Nested JavaScript redirects not supported',
+                        nestedCount: nestedCount
+                    });
+                    return {
+                        success: false,
+                        error: 'Nested JavaScript redirects not supported',
+                        method: 'http'
+                    };
+                } else {
+                    nestedCount++;
+                    const scripts = $('script');
+                    for (let i = 0; i < scripts.length; i++) {
+                        const scriptContent = $(scripts[i]).html();
+                        if (scriptContent) {
+                            const redirectUrl = this.extractRedirectUrlFromScript(scriptContent, originalUrl);
+                            console.log("script_redirect_found", redirectUrl);
+                            if (redirectUrl) {
+                                logObject.addStep('script_redirect_found', { redirectUrl });
+                                return await this.followRedirect(redirectUrl, axiosConfig, strategy, logObject, nestedCount);
+                            }
+                        }
+                    }
+                    const scriptSrcs = $('script[src]').map((i, el) => $(el).attr('src')).get();
+                    for (const src of scriptSrcs) {
+                        const scriptUrl = this.resolveUrl(originalUrl, src);
+                        console.log("followRedirectScriptSrc", scriptUrl);
+                        const scriptResponse = await this.makeHttpRequest(scriptUrl, axiosConfig, logObject);
+                        try {
+                            const redirectUrl = this.extractRedirectUrlFromScript(scriptResponse.data, originalUrl);
+                            console.log("followRedirectScriptSrcRedirectUrl", redirectUrl);
+                            if (redirectUrl) {
+                                logObject.addStep('external_script_redirect', { scriptUrl, redirectUrl });
+                                return await this.followRedirect(redirectUrl, axiosConfig, strategy, logObject, nestedCount);
+                            }
+                        } catch (scriptError) {
+                            // Continue to next script if this one fails
+                            logObject.addStep('script_load_failed', { scriptUrl, error: scriptError.message });
+                        }
+                    }
+                }
             }
 
             // Parse the redirected page
