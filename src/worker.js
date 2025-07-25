@@ -43,8 +43,13 @@ class WorkerCrawler {
         logger.info(`Pre-initializing browser instance for worker ${process.pid}...`);
 
         try {
+            const proxyAvailable = this.proxyManager.getAvailableProxiesByCountry(["KR", "JP", "VN"], ["brightdata-proxy"]);
+            if (proxyAvailable.length === 0) {
+                throw new Error('No proxy available for worker');
+            }
+
             // Assign a proxy to this worker
-            const proxy = this.proxyManager.selectProxy();
+            const proxy = this.proxyManager.selectProxy(proxyAvailable);
             if (!proxy) {
                 throw new Error('No proxy available for worker');
             }
@@ -152,8 +157,13 @@ class WorkerCrawler {
                 }
             }
 
+            const proxyAvailable = this.proxyManager.getAvailableProxiesByCountry(["KR", "JP", "VN"], ["brightdata-proxy"]);
+            if (proxyAvailable.length === 0) {
+                throw new Error('No proxy available for worker');
+            }
+
             // Get new proxy
-            const proxy = this.proxyManager.selectProxy();
+            const proxy = this.proxyManager.selectProxy(proxyAvailable);
             if (!proxy) {
                 logger.warn(`No proxy available for worker ${process.pid} reinitializing`);
                 return;

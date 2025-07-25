@@ -12,7 +12,7 @@
         },
         "3": {
             "action": "scrolldown_to_element",
-            "selector": ".search-bar",
+            "selector": ".go-category",
             "description": "Scroll to search bar"
         },
         "4": {
@@ -22,22 +22,42 @@
         },
         "5": {
             "action": "click_product_element",
-            "selector": ".product-link",
+            "selector": ".product-unit",
             "description": "Click on product links to simulate browsing"
         },
         "6": {
+            "action": "wait",
+            "duration": "1s",
+            "description": "Brief pause"
+        },
+        "7": {
             "action": "redirect",
             "target": "url",
             "description": "Navigate to target product page"
         },
-        "7": {
+        "8": {
+            "action": "wait",
+            "duration": "1s",
+            "description": "Brief pause"
+        },
+        "9": {
+            "action": "screenshot",
+            "description": "Take screenshot of the page"
+        },
+        "10": {
+            "action": "wait",
+            "duration": "1s",
+            "description": "Brief pause"
+        },
+        "11": {
             "action": "scrape",
             "selectors": {
-                "name": ".prod-buy-header__title",
-                "price": ".total-price strong",
+                "name": ".product-title .twc-font-bold",
+                "price": ".final-price-amount",
                 "description": ".prod-description__content",
-                "image": ".prod-image__detail img",
-                "stock": ".prod-option__selected"
+                "thumbnail": ".product-image img",
+                "images": ".product-detail-content-inside img",
+                "text": ".product-detail-content-inside"
             },
             "description": "Extract product data"
         }

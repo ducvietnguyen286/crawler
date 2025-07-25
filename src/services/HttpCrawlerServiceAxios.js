@@ -9,7 +9,7 @@ import CloudscraperUtils from "../utils/CloudscraperUtils.cjs";
 class HttpCrawlerServiceAxios {
     constructor(proxyManager, availableProxies) {
         this.userAgent = new UserAgent();
-        this.desktopUserAgentString = this.userAgent.toString(); // Cache desktop UserAgent
+        this.desktopUserAgentString = this.userAgent.random().toString(); // Cache desktop UserAgent
         this.mobileUserAgentString = null; // Cache mobile UserAgent
         this.currentUserAgentString = this.desktopUserAgentString; // Current session UserAgent
         this.timeout = 10000;
@@ -36,7 +36,7 @@ class HttpCrawlerServiceAxios {
         if (!this.mobileUserAgentString) {
             // Create mobile UserAgent
             const mobileUserAgent = new UserAgent({ deviceCategory: 'mobile' });
-            this.mobileUserAgentString = mobileUserAgent.toString();
+            this.mobileUserAgentString = mobileUserAgent.random().toString();
         }
         return this.mobileUserAgentString;
     }
@@ -137,7 +137,7 @@ class HttpCrawlerServiceAxios {
             // Make HTTP request with proper error handling
             let response = await this.makeHttpRequest(url, axiosConfig, logObject);
 
-            // FileUtils.saveHtmlToFile('crawl', response, logObject);
+            FileUtils.saveHtmlToFile('crawl', response, logObject);
 
             logObject.addStep('http_request_success', {
                 statusCode: response.status,
@@ -196,8 +196,6 @@ class HttpCrawlerServiceAxios {
             logObject.addStep('start_data_extraction');
 
             const productData = this.extractDataFromHtml($, strategy, url, logObject);
-
-            console.log("productData", productData);
 
             logObject.addStep('data_extraction_done', {
                 productData: productData
@@ -672,8 +670,10 @@ class HttpCrawlerServiceAxios {
             categories: categories
         });
 
-        logObject.addStep('start_metadata_extraction');
-        const metadata = strategy.getMetadata($, productInfo, url);
+        logObject.addStep('start_metadata_extraction', {
+            productInfo: productInfo
+        });
+        const metadata = strategy.getMetadata($, productInfo, url, url);
 
         logObject.addStep('metadata_extraction_done', {
             metadata: metadata
@@ -685,6 +685,7 @@ class HttpCrawlerServiceAxios {
             description: productInfo.description || getText(selectors.description) || '',
             stock: productInfo.availability ? (productInfo.availability.includes('InStock') ? 1 : 0) : (getText(selectors.stock) ? 1 : 0),
             domain: domain,
+            sku: productInfo.sku || getText(selectors.sku) || '',
             brand: productInfo.brand || getText(selectors.brand) || '',
             image: productInfo.image || getImages(selectors.mainImage)[0] || '',
             sku_images: getImages(selectors.skuImages) || [],
@@ -1155,7 +1156,7 @@ class HttpCrawlerServiceAxios {
             // Make request to the redirect URL using the same config
             const response = await this.makeHttpRequest(redirectUrl, axiosConfig, logObject);
 
-            // const filePath = FileUtils.saveHtmlToFile('follow-redirect', response, logObject);
+            const filePath = FileUtils.saveHtmlToFile('follow-redirect', response, logObject);
             console.log("followRedirectFilePath", filePath);
 
             // Check if this is also a redirect page

@@ -64,7 +64,7 @@ class LogObject {
     error(error) {
         this.endTime = new Date();
         this.totalDuration = this.endTime - this.startTime;
-        this.status = 'error';
+        this.status = 'failed';
         this.result = error;
 
         this.addStep('log_complete', {

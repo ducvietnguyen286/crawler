@@ -6,7 +6,7 @@ const logger = require('./loggerCJS.cjs');
 class CloudscraperUtils {
     constructor() {
         this.timeout = 45000; // Even longer timeout for auto-reload challenges
-        this.maxRetries = 4; // More retries for complex challenges
+        this.maxRetries = 2; // More retries for complex challenges
         this.userAgent = new UserAgent();
         this.cookieJar = new CookieJar();
     }

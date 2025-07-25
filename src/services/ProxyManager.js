@@ -23,9 +23,18 @@ class ProxyManager {
         return moment().utc().hour();
     }
 
-    getAvailableProxiesByCountry(countries = []) {
+    /**
+     * Get available proxies by country
+     * @param {Array} countries - List of countries
+     * @param {Array} excludeProxyIds - List of proxy IDs to exclude
+     * @returns {Array} List of available proxies
+     */
+    getAvailableProxiesByCountry(countries = [], excludeProxyIds = []) {
         const availableProxies = [];
         for (const proxy of this.proxies) {
+            if (excludeProxyIds.includes(proxy.id)) {
+                continue;
+            }
 
             const proxySupportTimezone = proxyConfig.proxy_GMT_by_countries[proxy.provider];
             if (!proxySupportTimezone) {
@@ -63,7 +72,7 @@ class ProxyManager {
      * Get available proxies based on business hours and failures
      * @returns {Array} List of available proxies
      */
-    getAvailableProxies() {
+    getAvailableProxies(excludeProxyIds = []) {
         function getHourByOffset(date, offsetMin) {
             const localMs = date.getTime() + offsetMin * 60 * 1000;
             return new Date(localMs).getUTCHours();
@@ -98,25 +107,28 @@ class ProxyManager {
 
         const availableProxies = [];
 
-        const randomProxy = this.proxies[Math.floor(Math.random() * this.proxies.length)];
-        const proxySupportTimezone = proxyConfig.proxy_GMT_by_countries[randomProxy.provider];
+        const supportedProxies = this.proxies.filter(proxy => !excludeProxyIds.includes(proxy.id));
 
-        if (proxySupportTimezone) {
-            for (const timezone in proxySupportTimezone) {
-                if (!listTimezones[timezone]) {
-                    continue;
-                }
+        for (const proxy of supportedProxies) {
+            const proxySupportTimezone = proxyConfig.proxy_GMT_by_countries[proxy.provider];
 
-                const timezoneCountry = listTimezones[timezone];
-                const proxySupportCountry = proxySupportTimezone[timezone];
+            if (proxySupportTimezone) {
+                for (const timezone in proxySupportTimezone) {
+                    if (!listTimezones[timezone]) {
+                        continue;
+                    }
 
-                const intersection = proxySupportCountry.filter(country => timezoneCountry.includes(country));
-                if (intersection.length > 0) {
-                    intersection.sort(() => Math.random() - 0.5);
-                    const top2Countries = intersection.slice(0, 2);
-                    for (const country of top2Countries) {
-                        const newProxy = this.generateProxyByCountry(randomProxy, country);
-                        availableProxies.push(newProxy);
+                    const timezoneCountry = listTimezones[timezone];
+                    const proxySupportCountry = proxySupportTimezone[timezone];
+
+                    const intersection = proxySupportCountry.filter(country => timezoneCountry.includes(country));
+                    if (intersection.length > 0) {
+                        intersection.sort(() => Math.random() - 0.5);
+                        const top2Countries = intersection.slice(0, 2);
+                        for (const country of top2Countries) {
+                            const newProxy = this.generateProxyByCountry(proxy, country);
+                            availableProxies.push(newProxy);
+                        }
                     }
                 }
             }
@@ -176,6 +188,9 @@ class ProxyManager {
                 if (!proxy.active) {
                     return false;
                 }
+                if (this.usedProxies.has(proxy.id)) {
+                    return false;
+                }
                 // const failures = this.proxyFailures.get(proxy.id) || 0;
                 // if (failures >= this.maxFailures) {
                 //     return false;
@@ -206,6 +221,8 @@ class ProxyManager {
             selectedProxy = this.proxies.find(proxy => proxy.country === 'Other');
             logger.info(`Selected proxy: ${selectedProxy.id} (${selectedProxy.country})`);
         }
+
+        this.usedProxies.add(selectedProxy.id);
 
         return selectedProxy;
     }

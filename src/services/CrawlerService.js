@@ -59,7 +59,7 @@ class CrawlerService {
 
             if (result.success) {
                 // Success
-                await this.redisService.setJobStatus(requestId, 'done', { data: result.data });
+                await this.redisService.setJobStatus(requestId, 'completed', { data: result.data });
                 await this.redisService.storeResult(requestId, result.data);
 
                 logObject.complete('success', result.data);
@@ -68,20 +68,20 @@ class CrawlerService {
                 return {
                     success: true,
                     data: result.data,
-                    status: 'done'
+                    status: 'completed'
                 };
             } else {
-                logObject.error({ error: result.error });
-                this.loggingService.sendLogAsync(logObject);
+                // logObject.error({ error: result.error });
+                // this.loggingService.sendLogAsync(logObject);
 
-                return {
-                    success: false,
-                    status: 'error',
-                    error: 'Crawling failed'
-                };
+                // return {
+                //     success: false,
+                //     status: 'error',
+                //     error: 'Crawling failed'
+                // };
 
                 // Mark proxy as failed if it was a proxy issue
-                this.proxyManager.markProxyAsFailed(proxy.id);
+                // this.proxyManager.markProxyAsFailed(proxy.id);
 
                 // Crawling failed - add to queue for potential worker processing
                 logObject.addStep('crawl_failed', { error: result.error });
@@ -94,7 +94,7 @@ class CrawlerService {
                     timestamp: new Date()
                 };
 
-                // this.redisService.addJobToQueue(queueJob);
+                this.redisService.addJobToQueue(queueJob);
                 await this.redisService.setJobStatus(requestId, 'queued');
 
                 logObject.complete('queued', { error: result.error });
@@ -110,7 +110,7 @@ class CrawlerService {
         } catch (error) {
             logger.error('Crawling failed:', error);
 
-            await this.redisService.setJobStatus(requestId, 'error', { error: error.message });
+            await this.redisService.setJobStatus(requestId, 'failed', { error: error.message });
 
             logObject.error({ error: error.message, stack: error.stack });
             this.loggingService.sendLogAsync(logObject);
@@ -181,7 +181,7 @@ class CrawlerService {
 
             if (result.success) {
                 // Success
-                await this.redisService.setJobStatus(request_id, 'done', { data: result.data });
+                await this.redisService.setJobStatus(request_id, 'completed', { data: result.data });
                 await this.redisService.storeResult(request_id, result.data);
 
                 logObject.complete('success', result.data);
@@ -246,8 +246,13 @@ class CrawlerService {
 
             logObject.addStep('strategy_selected', { strategy: strategy.domain });
 
+            const proxyAvailable = this.proxyManager.getAvailableProxies(["brightdata-proxy"]);
+            if (proxyAvailable.length === 0) {
+                throw new Error('No proxy available for worker');
+            }
+
             // Select proxy
-            const proxy = this.proxyManager.selectProxy();
+            const proxy = this.proxyManager.selectProxy(proxyAvailable);
             if (!proxy) {
                 throw new Error('No available proxies');
             }
@@ -259,7 +264,7 @@ class CrawlerService {
 
             if (result.success) {
                 // Success
-                await this.redisService.setJobStatus(request_id, 'done', { data: result.data });
+                await this.redisService.setJobStatus(request_id, 'completed', { data: result.data });
                 await this.redisService.storeResult(request_id, result.data);
 
                 logObject.complete('success', result.data);
@@ -273,7 +278,7 @@ class CrawlerService {
                 // Mark proxy as failed
                 this.proxyManager.markProxyAsFailed(proxy.id);
 
-                await this.redisService.setJobStatus(request_id, 'error', { error: result.error });
+                await this.redisService.setJobStatus(request_id, 'failed', { error: result.error });
 
                 logObject.error({ error: result.error });
                 this.loggingService.sendLogAsync(logObject);
@@ -286,7 +291,7 @@ class CrawlerService {
         } catch (error) {
             logger.error('Failed to process queued job:', error);
 
-            await this.redisService.setJobStatus(request_id, 'error', { error: error.message });
+            await this.redisService.setJobStatus(request_id, 'failed', { error: error.message });
 
             logObject.error({ error: error.message });
             this.loggingService.sendLogAsync(logObject);

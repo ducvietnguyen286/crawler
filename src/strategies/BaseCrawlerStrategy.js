@@ -4,6 +4,7 @@ import logger from '../utils/logger.js';
 import browserPoolManager from '../services/BrowserPoolManager.js';
 import HttpCrawlerServiceAxios from '../services/HttpCrawlerServiceAxios.js';
 import BehaviorExecutor from '../services/BehaviorExecutor.js';
+import FileUtils from '../utils/file.js';
 
 class BaseCrawlerStrategy {
     constructor(proxyManager, availableProxies) {
@@ -32,7 +33,7 @@ class BaseCrawlerStrategy {
      * Get the home URL for this domain
      * @returns {string} Home URL
      */
-    getHomeUrl() {
+    getHomeUrl(isHeadless = false) {
         throw new Error('getHomeUrl method must be implemented by subclass');
     }
 
@@ -69,8 +70,12 @@ class BaseCrawlerStrategy {
         throw new Error('getCategories method must be implemented by subclass');
     }
 
-    getMetadata($, productInfo, urlObj) {
+    getMetadata($, productInfo, url, baseUrl) {
         throw new Error('getMetadata method must be implemented by subclass');
+    }
+
+    convertToMobileUrl(url) {
+        throw new Error('convertToMobileUrl method must be implemented by subclass');
     }
 
     /**
@@ -121,6 +126,7 @@ class BaseCrawlerStrategy {
         const jsonLdMapping = this.getJsonLdMapping();
 
         const productData = await page.evaluate((selectors, url, domain, jsonLdMapping) => {
+
             // Helper function to get value from nested object path
             const getNestedValue = (obj, path) => {
                 return path.split('.').reduce((current, key) => {
@@ -208,8 +214,7 @@ class BaseCrawlerStrategy {
                 }
             }
 
-            const categories = this.getCategories(jsonLdData);
-            const metadata = this.getMetadata($, productInfo, url);
+            const pageThumbnails = getImages(selectors.thumbnails);
 
             // Fallback to CSS selectors if JSON-LD data is incomplete
             return {
@@ -217,28 +222,39 @@ class BaseCrawlerStrategy {
                 description: productInfo.description || getText(selectors.description) || '',
                 stock: productInfo.availability ? (productInfo.availability.includes('InStock') ? 1 : 0) : (getText(selectors.stock) ? 1 : 0),
                 domain: domain,
+                sku: productInfo.sku || getText(selectors.sku) || '',
                 brand: productInfo.brand || getText(selectors.brand) || '',
-                image: productInfo.image || getImages(selectors.mainImage)[0] || '',
+                image: productInfo.image || pageThumbnails[0] || '',
                 sku_images: getImages(selectors.skuImages) || [],
-                thumbnails: getImages(selectors.thumbnails) || [],
+                thumbnails: productInfo.thumbnails || getImages(selectors.thumbnails) || [],
                 price: productInfo.price || getText(selectors.price) || '',
                 currency: productInfo.currency || 'KRW',
                 url: url,
-                url_crawl: window.location.href,
+                url_crawl: url,
                 base_url: urlObj ? `${urlObj.protocol}//${urlObj.host}` : '',
                 store_name: domain,
                 show_free_shipping: getText(selectors.freeShipping) ? 1 : 0,
-                meta_url: metadata.metaUrl,
-                product_id: metadata.productId,
-                item_id: metadata.itemId,
-                vendor_id: metadata.vendorItemId,
-                images: [],
-                text: '',
+                images: getImages(selectors.images) || [],
+                text: getText(selectors.text) || '',
                 iframes: [],
                 gifs: [],
-                categories: categories
+                item_id: productInfo.itemId || getText(selectors.itemId) || '',
+                vendor_id: productInfo.vendorId || getText(selectors.vendorId) || '',
+                jsonLdData: jsonLdData // Return jsonLdData to process outside
             };
         }, selectors, url, this.domain, jsonLdMapping);
+
+        // Process categories and metadata outside page.evaluate() where class methods are available
+        const categories = this.getCategories(productData.jsonLdData);
+        const metadata = this.getMetadata(null, productData, url, url);
+
+        // Clean up and add processed data
+        delete productData.jsonLdData; // Remove temporary jsonLdData
+        productData.categories = categories;
+        productData.meta_url = metadata.metaUrl;
+        productData.product_id = metadata.productId;
+        productData.item_id = metadata.itemId;
+        productData.vendor_id = metadata.vendorItemId;
 
         return productData;
     }
@@ -278,12 +294,10 @@ class BaseCrawlerStrategy {
                 let result = httpResult.data;
 
                 if (this.isGet2Api) {
-                    const api2Url = this.getApi2Url({ productId: httpResult.data.product_id, itemId: httpResult.data.item_id, vendorId: httpResult.data.vendor_id });
+                    const api2Url = this.getApi2Url({ productId: httpResult.data.product_id, itemId: httpResult.data.item_id, vendorId: httpResult.data.vendor_id, baseUrl: processUrl });
                     if (api2Url) {
                         logObject.addStep('api2_request_start', { url: api2Url });
-                        console.log("api2Url", api2Url);
                         const api2Response = await this.getApi2Response(api2Url, httpResult.proxy, logObject);
-                        console.log("api2Response", api2Response);
                         result.images = api2Response.data.images;
                         result.text = api2Response.data.text;
                         result.iframes = api2Response.data.iframes;
@@ -507,7 +521,7 @@ class BaseCrawlerStrategy {
             });
 
             // Execute behavior sequence
-            const homeUrl = this.getHomeUrl();
+            const homeUrl = this.getHomeUrl(true);
             logObject.addStep('behavior_execution_start', { domain: this.domain });
 
             const behaviorResult = await this.behaviorExecutor.executeBehaviorSequence(
@@ -518,11 +532,15 @@ class BaseCrawlerStrategy {
                 logObject
             );
 
+            console.log("behaviorResult", behaviorResult);
+
             if (behaviorResult.success) {
                 // Extract final product data from the last step (scraping step)
                 const scrapingSteps = Object.keys(behaviorResult.data).filter(key =>
                     behaviorResult.data[key] && behaviorResult.data[key].name
                 );
+
+                console.log("scrapingSteps", scrapingSteps);
 
                 if (scrapingSteps.length > 0) {
                     const lastScrapingStep = scrapingSteps[scrapingSteps.length - 1];
@@ -539,6 +557,10 @@ class BaseCrawlerStrategy {
                         behaviorData: behaviorResult.data
                     };
                 } else {
+
+                    const pageContent = await page.content();
+                    FileUtils.saveHtmlToFile('page-1', pageContent || '', logObject);
+
                     // Fallback to traditional extraction if behavior sequence didn't scrape
                     const productData = await this.extractProductData(page, url);
 
@@ -552,6 +574,9 @@ class BaseCrawlerStrategy {
                 }
             } else {
                 logObject.addStep('behavior_execution_failed', { error: behaviorResult.error });
+
+                const pageContent = await page.content();
+                FileUtils.saveHtmlToFile('page-2', pageContent || '', logObject);
 
                 // Fallback to traditional crawling
                 const productData = await this.extractProductData(page, url);

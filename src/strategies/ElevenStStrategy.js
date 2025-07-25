@@ -83,7 +83,7 @@ class ElevenStStrategy extends BaseCrawlerStrategy {
         return [];
     }
 
-    getMetadata($, productInfo, url) {
+    getMetadata($, productInfo, url, baseUrl) {
         const urlObj = new URL(url);
         const pathParts = urlObj.pathname.split('/');
 
@@ -127,11 +127,6 @@ class ElevenStStrategy extends BaseCrawlerStrategy {
     async crawl(url, proxy, logObject) {
         const processUrl = this.convertToMobileUrl(url);
         return super.crawl(processUrl, proxy, logObject);
-    }
-
-    async crawlWithBrowserOnly(url, proxy, logObject) {
-        const processUrl = this.convertToMobileUrl(url);
-        return super.crawlWithBrowserOnly(processUrl, proxy, logObject);
     }
 }
 

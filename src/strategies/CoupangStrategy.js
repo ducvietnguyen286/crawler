@@ -15,25 +15,30 @@ class CoupangStrategy extends BaseCrawlerStrategy {
         return url.includes('coupang.com');
     }
 
-    getHomeUrl() {
+    getHomeUrl(isHeadless = false) {
+        if (isHeadless) {
+            return 'https://www.coupang.com';
+        }
         return this.isMobile ? 'https://m.coupang.com' : 'https://www.coupang.com';
     }
 
     getSelectors() {
         // Fallback selectors for when JSON-LD is not available
         return {
-            name: '.prod-buy-header__title',
-            description: '.prod-description__content',
+            name: ".product-title .twc-font-bold",
+            sku: ".product-sku-text",
+            skuImages: ".product-sku-image img",
+            brand: ".product-brand-name",
+            price: ".final-price-amount",
+            description: ".prod-description__content",
+            thumbnails: ".product-image img",
+            images: ".product-detail-content-inside img",
+            text: ".product-detail-content-inside",
             stock: '.prod-option__selected',
             brand: '.prod-brand-name',
-            mainImage: '.prod-image__detail img',
-            skuImages: '.prod-image__item img',
-            thumbnails: '.prod-image__thumbnail img',
-            price: '.total-price strong',
-            freeShipping: '.shipping-fee-message',
+            productId: '[data-product-id]',
             itemId: '[data-product-id]',
-            vendorId: '[data-vendor-item-id]',
-            images: '.prod-image__item img, .prod-image__thumbnail img'
+            vendorId: '[data-vendor-item-id]'
         };
     }
 
@@ -82,7 +87,7 @@ class CoupangStrategy extends BaseCrawlerStrategy {
         return categories;
     }
 
-    getMetadata($, productInfo, url) {
+    getMetadata($, productInfo, url, baseUrl) {
         let metaUrl = '';
         let metaBaseUrl = '';
         let itemId = '';
@@ -114,78 +119,86 @@ class CoupangStrategy extends BaseCrawlerStrategy {
                 }
             }
 
-            showItemId = itemId;
-            showVendorItemId = vendorItemId;
-            metaUrl = url;
-
-            console.log("productId", productId);
             console.log("itemId", itemId);
             console.log("vendorItemId", vendorItemId);
+
+            if ((!itemId || itemId && itemId.length === 0) && vendorItemId && vendorItemId.length > 0 && productInfo && productInfo.sku) {
+                const breakSku = productInfo.sku.split('-');
+                itemId = breakSku[breakSku.length - 1];
+                metaUrl = `${metaBaseUrl}?itemId=${itemId}&vendorItemId=${vendorItemId}`;
+            }
+
             console.log("metaUrl", metaUrl);
+
+            showItemId = itemId;
+            showVendorItemId = vendorItemId;
+            metaUrl = url;;
         } else {
-            // Try to get og:url meta tag
-            const metaUrlTag = $('meta[property="og:url"]');
-            if (metaUrlTag.length > 0) {
-                metaUrl = metaUrlTag.attr('content') || '';
-            }
-            console.log("metaUrl", metaUrl);
-
-            // Fallback to current url if og:url is not found
-            if (!metaUrl) {
-                metaUrl = url;
-            }
-
             // Parse meta_url
             let parsedUrl;
-            try {
-                parsedUrl = new URL(metaUrl);
-            } catch (e) {
-                parsedUrl = new URL(url);
-            }
-            metaBaseUrl = `${parsedUrl.protocol}//${parsedUrl.host}`;
-            const queryParams = parsedUrl.searchParams;
-            itemId = queryParams.get('itemId');
-            vendorItemId = queryParams.get('vendorItemId');
+            if ($) {
+                // Try to get og:url meta tag
+                const metaUrlTag = $('meta[property="og:url"]');
+                if (metaUrlTag.length > 0) {
+                    metaUrl = metaUrlTag.attr('content') || '';
+                }
+                console.log("metaUrl", metaUrl);
 
-            // If item_id or vendor_item_id is missing, try to extract from __NEXT_DATA__ script
-            if (!itemId || !vendorItemId || itemId && itemId.length === 0 || vendorItemId && vendorItemId.length === 0) {
-                const nextDataScript = $('script#__NEXT_DATA__');
-                if (nextDataScript.length > 0) {
-                    try {
-                        const nextData = JSON.parse(nextDataScript.text());
-                        const props = nextData.props || {};
-                        const pageProps = props.pageProps || {};
-                        const properties = pageProps.properties || {};
-                        const itemDetail = properties.itemDetail || {};
-                        itemId = itemDetail.itemId || '';
-                        vendorItemId = itemDetail.vendorItemId || '';
-
-                        showItemId = itemId;
-                        showVendorItemId = vendorItemId;
-
-                        if (itemId && vendorItemId) {
-                            metaUrl = `${metaBaseUrl}?itemId=${itemId}&vendorItemId=${vendorItemId}`;
-                        }
-                    } catch (e) {
-                        // ignore JSON parse errors
-                    }
+                // Fallback to current url if og:url is not found
+                if (!metaUrl) {
+                    metaUrl = url;
                 }
 
-                // If still missing, try to extract from Next.js streaming data (self.__next_f.push)
+                try {
+                    parsedUrl = new URL(metaUrl);
+                } catch (e) {
+                    parsedUrl = new URL(url);
+                }
+                metaBaseUrl = `${parsedUrl.protocol}//${parsedUrl.host}`;
+                const queryParams = parsedUrl.searchParams;
+                itemId = queryParams.get('itemId');
+                vendorItemId = queryParams.get('vendorItemId');
+
+                // If item_id or vendor_item_id is missing, try to extract from __NEXT_DATA__ script
                 if (!itemId || !vendorItemId || itemId && itemId.length === 0 || vendorItemId && vendorItemId.length === 0) {
-                    const streamingData = this.extractFromNextStreamingData($);
-                    if (streamingData.itemId && streamingData.vendorItemId) {
-                        itemId = streamingData.itemId;
-                        vendorItemId = streamingData.vendorItemId;
-                        if (streamingData.productId) {
-                            productId = streamingData.productId;
+                    const nextDataScript = $('script#__NEXT_DATA__');
+                    if (nextDataScript.length > 0) {
+                        try {
+                            const nextData = JSON.parse(nextDataScript.text());
+                            const props = nextData.props || {};
+                            const pageProps = props.pageProps || {};
+                            const properties = pageProps.properties || {};
+                            const itemDetail = properties.itemDetail || {};
+                            itemId = itemDetail.itemId || '';
+                            vendorItemId = itemDetail.vendorItemId || '';
+
+                            showItemId = itemId;
+                            showVendorItemId = vendorItemId;
+
+                            if (itemId && vendorItemId) {
+                                metaUrl = `${metaBaseUrl}?itemId=${itemId}&vendorItemId=${vendorItemId}`;
+                            }
+                        } catch (e) {
+                            // ignore JSON parse errors
                         }
+                    }
 
-                        showItemId = itemId;
-                        showVendorItemId = vendorItemId;
+                    // If still missing, try to extract from Next.js streaming data (self.__next_f.push)
+                    if (!itemId || !vendorItemId || itemId && itemId.length === 0 || vendorItemId && vendorItemId.length === 0) {
+                        const streamingData = this.extractFromNextStreamingData($);
+                        if (streamingData.itemId && streamingData.vendorItemId) {
+                            itemId = streamingData.itemId;
+                            vendorItemId = streamingData.vendorItemId;
+                            if (streamingData.productId) {
+                                productId = streamingData.productId;
+                            }
 
-                        if (itemId && vendorItemId) {
-                            metaUrl = `${metaBaseUrl}?itemId=${itemId}&vendorItemId=${vendorItemId}`;
+                            showItemId = itemId;
+                            showVendorItemId = vendorItemId;
+
+                            if (itemId && vendorItemId) {
+                                metaUrl = `${metaBaseUrl}?itemId=${itemId}&vendorItemId=${vendorItemId}`;
+                            }
                         }
                     }
                 }
@@ -205,7 +218,7 @@ class CoupangStrategy extends BaseCrawlerStrategy {
 
             // If still missing, try to extract from sku if available
             if (!itemId || !vendorItemId || itemId && itemId.length === 0 || vendorItemId && vendorItemId.length === 0) {
-                if ((!itemId || itemId && itemId.length === 0) && vendorItemId && vendorItemId.length > 0 && productInfo.sku) {
+                if ((!itemId || itemId && itemId.length === 0) && vendorItemId && vendorItemId.length > 0 && productInfo && productInfo.sku) {
                     const breakSku = productInfo.sku.split('-');
                     itemId = breakSku[breakSku.length - 1];
 
@@ -224,6 +237,26 @@ class CoupangStrategy extends BaseCrawlerStrategy {
             }
 
             console.log("metaUrl2", metaUrl);
+
+            if (baseUrl && (!itemId || !vendorItemId || itemId && itemId.length === 0 || vendorItemId && vendorItemId.length === 0)) {
+                const urlObj = new URL(baseUrl);
+                if (!itemId || itemId && itemId.length === 0) {
+                    itemId = urlObj.searchParams.get('itemId');
+                    if ((!itemId || itemId && itemId.length === 0) && productInfo && productInfo.sku) {
+                        const breakSku = productInfo.sku.split('-');
+                        itemId = breakSku[breakSku.length - 1];
+                    }
+                }
+                if (!vendorItemId || vendorItemId && vendorItemId.length === 0) {
+                    vendorItemId = urlObj.searchParams.get('vendorItemId');
+                }
+                showItemId = itemId;
+                showVendorItemId = vendorItemId;
+
+                metaUrl = baseUrl;
+            }
+
+            console.log("metaUrl3", metaUrl);
 
             const pathParts = parsedUrl.pathname.split('/');
             productId = pathParts[pathParts.length - 1];
@@ -349,11 +382,24 @@ class CoupangStrategy extends BaseCrawlerStrategy {
     }
 
     getApi2Url(params = {}) {
-        const productId = params.productId || '';
-        const itemId = params.itemId || '';
-        const vendorId = params.vendorId || '';
+        let productId = params.productId || '';
+        let itemId = params.itemId || '';
+        let vendorId = params.vendorId || '';
+        const baseUrl = params.baseUrl || '';
         if (productId == '' || itemId == '' || vendorId == '') {
-            return null;
+            const metadata = this.getMetadata(null, null, baseUrl, baseUrl);
+            productId = metadata.productId;
+            itemId = metadata.itemId;
+            vendorId = metadata.vendorItemId;
+
+            if (itemId == '' || vendorId == '') {
+                const urlObj = new URL(baseUrl);
+                itemId = urlObj.searchParams.get('itemId');
+                vendorId = urlObj.searchParams.get('vendorItemId');
+                if (itemId == '' || vendorId == '') {
+                    return null;
+                }
+            }
         }
         return `https://m.coupang.com/vm/sdp/v3/mweb/products/${productId}/items/${itemId}/vendor-items/${vendorId}/btf?invalid=false&isFashion=true&freshProduct=false&memberEligible=true&src=&spec=&lptag=&ctag=&addtag=`
     }

@@ -126,6 +126,9 @@ class BehaviorExecutor {
                 case 'scrape':
                     return await this.executeScrape(page, step, url, logObject);
 
+                case 'screenshot':
+                    return await this.executeScreenshot(page, step, logObject);
+
                 default:
                     throw new Error(`Unknown action: ${step.action}`);
             }
@@ -337,6 +340,30 @@ class BehaviorExecutor {
         return {
             success: true,
             data: productData
+        };
+    }
+
+    /**
+     * Execute screenshot action
+     * @param {Object} page - Puppeteer page instance
+     * @param {Object} step - Step configuration
+     * @param {Object} logObject - Log object for tracking
+     * @returns {Promise<Object>} Execution result
+     */
+    async executeScreenshot(page, step, logObject) {
+        const screenshotPath = `./screenshots/${Date.now()}.png`;
+        const screenshotDir = path.dirname(screenshotPath);
+        if (!fs.existsSync(screenshotDir)) {
+            fs.mkdirSync(screenshotDir, { recursive: true });
+        }
+        logObject.addStep('screenshot_action', { screenshotPath });
+        const screenshot = await page.screenshot({
+            path: screenshotPath
+        });
+        logObject.addStep('screenshot_action_complete', { screenshotPath });
+        return {
+            success: true,
+            data: screenshot
         };
     }
 

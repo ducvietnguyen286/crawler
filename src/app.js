@@ -156,7 +156,7 @@ app.delete('/api/crawl/:request_id', async (req, res) => {
             let statusCode = 500;
             if (result.status === 'not_found') {
                 statusCode = 404;
-            } else if (result.status === 'in_progress' || result.status === 'done' || result.status === 'error') {
+            } else if (result.status === 'in_progress' || result.status === 'completed' || result.status === 'failed') {
                 statusCode = 409; // Conflict - cannot cancel job in this state
             }
 

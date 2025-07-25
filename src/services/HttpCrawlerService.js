@@ -207,8 +207,6 @@ class HttpCrawlerService {
 
             const productData = this.extractDataFromHtml($, strategy, url, logObject, responseHost);
 
-            console.log("productData", productData);
-
             logObject.addStep('data_extraction_done', {
                 productData: productData
             });
