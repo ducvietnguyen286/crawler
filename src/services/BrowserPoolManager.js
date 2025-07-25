@@ -39,8 +39,7 @@ class BrowserPoolManager {
             { width: 1366, height: 768 },
             { width: 1440, height: 900 },
             { width: 1536, height: 864 },
-            { width: 1600, height: 900 },
-            { width: 1280, height: 720 }
+            { width: 1600, height: 900 }
         ];
 
         const randomViewport = commonViewports[Math.floor(Math.random() * commonViewports.length)];
@@ -67,6 +66,7 @@ class BrowserPoolManager {
             '--ignore-certificate-errors',
             '--ignore-ssl-errors',
             '--disable-background-timer-throttling',
+            '--disable-http2',
 
             // Advanced anti-detection arguments
             '--disable-blink-features=AutomationControlled',

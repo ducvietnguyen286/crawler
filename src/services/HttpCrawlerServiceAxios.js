@@ -116,7 +116,6 @@ class HttpCrawlerServiceAxios {
             logObject.addStep('http_attempt_start', { url, proxy: proxy?.id });
 
             this.requestCounter = attempt;
-            console.log("crawlAttempt", attempt);
 
             // Set appropriate UserAgent based on strategy
             this.setUserAgentForStrategy(strategy);
@@ -164,9 +163,7 @@ class HttpCrawlerServiceAxios {
                 });
 
                 const isChallenge = this.cloudscraperUtils.isJavaScriptChallenge(response.data, response.status);
-                console.log("crawlIsChallenge", isChallenge);
                 if (isChallenge) {
-                    console.log("crawlJavaScriptChallenge", 1);
                     const challengeResponse = await this.bypassJavaScriptChallengeWithCloudscraper(url, axiosConfig, logObject);
                     if (challengeResponse.success) {
                         response = challengeResponse.response;
@@ -217,7 +214,7 @@ class HttpCrawlerServiceAxios {
                 logObject.addStep('http_insufficient_data', {
                     reason: 'Insufficient or invalid product data'
                 });
-                this.proxyManager.markProxyAsFailed(proxy.id);
+                this.proxyManager.markProxyAsFailed(proxy?.id);
                 return {
                     success: false,
                     error: 'Insufficient product data from HTTP request',
@@ -538,6 +535,7 @@ class HttpCrawlerServiceAxios {
             const agent = this.proxyManager.createProxyAgent(proxy);
             options.httpAgent = agent;
             options.httpsAgent = agent;
+            options.proxy = false;
             logger.debug(`Axios config with proxy agent for: ${proxy.id} (attempt #${this.requestCounter})`);
         } else if (this.requestCounter === 1) {
             logger.debug(`First attempt - no proxy used (attempt #${this.requestCounter})`);

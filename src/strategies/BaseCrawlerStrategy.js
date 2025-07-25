@@ -5,6 +5,7 @@ import browserPoolManager from '../services/BrowserPoolManager.js';
 import HttpCrawlerServiceAxios from '../services/HttpCrawlerServiceAxios.js';
 import BehaviorExecutor from '../services/BehaviorExecutor.js';
 import FileUtils from '../utils/file.js';
+import config from '../../config/config.js';
 
 class BaseCrawlerStrategy {
     constructor(proxyManager, availableProxies) {
@@ -256,6 +257,16 @@ class BaseCrawlerStrategy {
         productData.item_id = metadata.itemId;
         productData.vendor_id = metadata.vendorItemId;
 
+        function isValidProductData(productData) {
+            return productData.name && productData.name.length > 0 && (productData.price && productData.price.length > 0 || productData.thumbnails && productData.thumbnails.length > 0);
+        }
+
+        const validProductData = isValidProductData(productData);
+
+        if (!validProductData) {
+            return null;
+        }
+
         return productData;
     }
 
@@ -398,9 +409,6 @@ class BaseCrawlerStrategy {
      * @returns {Promise<Object>} HTTP crawling result
      */
     async crawlWithHttpRetry(url, logObject) {
-        const { createRequire } = await import('module');
-        const require = createRequire(import.meta.url);
-        const config = (await import('../../config/config.js')).default;
         const maxRetries = config.worker.maxRetries;
         const retryDelay = config.worker.retryDelay;
 
@@ -415,13 +423,16 @@ class BaseCrawlerStrategy {
                     maxRetries: maxRetries + 1
                 });
 
-                // Select proxy
-                const proxy = this.proxyManager.selectProxy(this.availableProxies);
-                if (!proxy) {
-                    throw new Error('No available proxies');
+                let proxy = {};
+
+                if (attempt >= 1) {
+                    proxy = this.proxyManager.selectProxy(this.availableProxies);
+                    if (!proxy) {
+                        throw new Error('No available proxies');
+                    }
                 }
 
-                logObject.addStep('proxy_selected', { proxyId: proxy.id, country: proxy.country });
+                logObject.addStep('proxy_selected', { proxyId: proxy?.id, country: proxy?.country });
 
                 const httpResult = await this.httpCrawler.crawl(url, proxy, this, logObject, attempt + 1);
 
@@ -566,6 +577,13 @@ class BaseCrawlerStrategy {
 
                     logObject.addStep('fallback_extraction', { method: 'traditional' });
 
+                    if (!productData) {
+                        return {
+                            success: false,
+                            error: 'Invalid product data',
+                        };
+                    }
+
                     return {
                         success: true,
                         data: productData,
@@ -580,6 +598,13 @@ class BaseCrawlerStrategy {
 
                 // Fallback to traditional crawling
                 const productData = await this.extractProductData(page, url);
+
+                if (!productData) {
+                    return {
+                        success: false,
+                        error: 'Invalid product data',
+                    };
+                }
 
                 return {
                     success: true,

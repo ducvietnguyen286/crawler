@@ -2,17 +2,32 @@ import moment from 'moment-timezone';
 import { HttpsProxyAgent } from 'hpagent';
 import { SocksProxyAgent } from 'socks-proxy-agent';
 import logger from '../utils/logger.js';
-import { createRequire } from 'module';
-const require = createRequire(import.meta.url);
-const proxyConfig = require('../../config/proxy-config.json');
 import ct from 'countries-and-timezones';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import path from 'path';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 class ProxyManager {
     constructor() {
-        this.proxies = proxyConfig.proxies;
+        this.proxyConfig = this.loadProxyConfig();
+        this.proxies = this.proxyConfig.proxies;
         this.usedProxies = new Set();
         this.proxyFailures = new Map();
-        this.maxFailures = proxyConfig.proxy_settings.max_failures;
+        this.maxFailures = this.proxyConfig.proxy_settings.max_failures;
+    }
+
+    loadProxyConfig() {
+        try {
+            const configPath = path.join(__dirname, '../../config/proxy-config.json');
+            const configData = fs.readFileSync(configPath, 'utf8');
+            return JSON.parse(configData);
+        } catch (error) {
+            logger.error('Failed to load proxy configuration:', error);
+            return {};
+        }
     }
 
     /**
@@ -36,7 +51,7 @@ class ProxyManager {
                 continue;
             }
 
-            const proxySupportTimezone = proxyConfig.proxy_GMT_by_countries[proxy.provider];
+            const proxySupportTimezone = this.proxyConfig.proxy_GMT_by_countries[proxy.provider];
             if (!proxySupportTimezone) {
                 continue;
             }
@@ -110,7 +125,7 @@ class ProxyManager {
         const supportedProxies = this.proxies.filter(proxy => !excludeProxyIds.includes(proxy.id));
 
         for (const proxy of supportedProxies) {
-            const proxySupportTimezone = proxyConfig.proxy_GMT_by_countries[proxy.provider];
+            const proxySupportTimezone = this.proxyConfig.proxy_GMT_by_countries[proxy.provider];
 
             if (proxySupportTimezone) {
                 for (const timezone in proxySupportTimezone) {
@@ -246,19 +261,6 @@ class ProxyManager {
 
         console.log(`Creating proxy agent for ${proxy.id}: ${proxy.type}://${proxy.host}:${port}`);
 
-        // Create agent options with CA certificate if specified
-        const agentOptions = {};
-
-        // Configure SSL options to handle self-signed certificates
-        if (proxy.use_ca_cert) {
-            agentOptions.rejectUnauthorized = true; // Strict SSL with CA
-        } else {
-            // For proxies without CA cert, allow self-signed certificates
-            agentOptions.rejectUnauthorized = false;
-        }
-
-        // Additional SSL options for better compatibility
-        // agentOptions.secureOptions = 0; // Disable SSL verification for self-signed certs
 
         try {
             let proxyAgent;
@@ -266,15 +268,20 @@ class ProxyManager {
             // Create proxy-specific options that include SSL settings
             const proxyOptions = {
                 proxy: proxyUrl,
-                proxyConnectOptions: {
-                    rejectUnauthorized: agentOptions.rejectUnauthorized
-                },
+                rejectUnauthorized: false,
                 keepAlive: true,
                 keepAliveMsecs: 1000,
                 maxSockets: 256,
                 maxFreeSockets: 256,
                 scheduling: 'lifo',
             };
+
+            if (proxy.use_ca_cert) {
+                proxyOptions.rejectUnauthorized = true;
+                proxyOptions.ca = fs.readFileSync(proxy.ca_cert_path);
+            } else {
+                proxyOptions.rejectUnauthorized = false;
+            }
 
             // Log proxy creation for debugging SSL issues
             console.log(`Creating proxy agent for ${proxy.id} with SSL rejectUnauthorized: ${proxyOptions.rejectUnauthorized}`);
