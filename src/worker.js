@@ -17,8 +17,8 @@ class WorkerCrawler {
         this.processedJobs = 0;
         this.failedJobs = 0;
         this.startTime = new Date();
-        this.browser = null; // Single browser instance for this worker
-        this.proxy = null; // Single proxy for this worker
+        this.browser = null; // Browser instance
+        this.browserId = null; // Browser ID for tracking
     }
 
     /**
@@ -43,24 +43,22 @@ class WorkerCrawler {
         logger.info(`Pre-initializing browser instance for worker ${process.pid}...`);
 
         try {
-            const proxyAvailable = this.proxyManager.getAvailableProxiesByCountry(["KR", "JP", "VN"], ["brightdata-proxy"]);
-            if (proxyAvailable.length === 0) {
-                throw new Error('No proxy available for worker');
+            // Get available proxies
+            const availableProxies = this.proxyManager.getAvailableProxiesByCountry(["KR", "JP", "VN"], ["brightdata-proxy"]);
+            if (availableProxies.length === 0) {
+                throw new Error('No available proxies');
             }
 
-            // Assign a proxy to this worker
-            const proxy = this.proxyManager.selectProxy(proxyAvailable);
+            const proxy = this.proxyManager.selectProxy(availableProxies);
             if (!proxy) {
-                throw new Error('No proxy available for worker');
+                throw new Error('No suitable proxy found');
             }
-
-            // Create browser instance for this worker
-            const browser = await this.browserPoolManager.getBrowser(proxy);
-
+            // Create browser instance without fixed proxy - proxy will be chosen per tab
+            const { browser, browserId } = await this.browserPoolManager.getBrowser(proxy);
             this.browser = browser;
-            this.proxy = proxy;
+            this.browserId = browserId;
 
-            logger.info(`Worker ${process.pid} initialized with browser and proxy ${proxy.id}`);
+            logger.info(`Worker ${process.pid} initialized with browser ${browserId} (proxy will be chosen per tab)`);
         } catch (error) {
             logger.error(`Failed to initialize browser for worker ${process.pid}:`, error);
             throw error;
@@ -68,8 +66,8 @@ class WorkerCrawler {
     }
 
     /**
- * Start processing jobs
- */
+     * Start processing jobs
+     */
     async start() {
         logger.info(`Starting worker crawler process ${process.pid} with single browser instance`);
 
@@ -84,8 +82,8 @@ class WorkerCrawler {
         logger.info(`Worker process ${process.pid} started and waiting for jobs...`);
 
         // Check if browser is initialized
-        if (!this.browser || !this.proxy) {
-            logger.error(`Worker ${process.pid} has no browser or proxy assigned`);
+        if (!this.browser) {
+            logger.error(`Worker ${process.pid} has no browser assigned`);
             return;
         }
 
@@ -109,7 +107,7 @@ class WorkerCrawler {
                 logger.info(`Worker ${process.pid} processing job: ${job.request_id} (browser ready)`);
 
                 // Process job using pre-initialized browser
-                const result = await this.processJob(job, this.browser, this.proxy);
+                const result = await this.processJob(job);
 
                 if (result.success) {
                     this.processedJobs++;
@@ -142,14 +140,14 @@ class WorkerCrawler {
     }
 
     /**
- * Reinitialize browser for this worker
- */
+     * Reinitialize browser for this worker
+     */
     async reinitializeBrowser() {
         try {
             logger.info(`Reinitializing browser for worker ${process.pid}...`);
 
             // Close old browser if exists
-            if (this.browser) {
+            if (this.browser && this.browser.isConnected()) {
                 try {
                     await this.browser.close();
                 } catch (error) {
@@ -157,25 +155,12 @@ class WorkerCrawler {
                 }
             }
 
-            const proxyAvailable = this.proxyManager.getAvailableProxiesByCountry(["KR", "JP", "VN"], ["brightdata-proxy"]);
-            if (proxyAvailable.length === 0) {
-                throw new Error('No proxy available for worker');
-            }
-
-            // Get new proxy
-            const proxy = this.proxyManager.selectProxy(proxyAvailable);
-            if (!proxy) {
-                logger.warn(`No proxy available for worker ${process.pid} reinitializing`);
-                return;
-            }
-
-            // Create new browser
-            const browser = await this.browserPoolManager.getBrowser(proxy);
-
+            // Create new browser without fixed proxy
+            const { browser, browserId } = await this.browserPoolManager.getBrowser(null);
             this.browser = browser;
-            this.proxy = proxy;
+            this.browserId = browserId;
 
-            logger.info(`Worker ${process.pid} browser reinitialized successfully`);
+            logger.info(`Worker ${process.pid} browser reinitialized successfully (${browserId})`);
         } catch (error) {
             logger.error(`Failed to reinitialize browser for worker ${process.pid}:`, error);
         }
@@ -184,14 +169,12 @@ class WorkerCrawler {
     /**
      * Process a single job
      * @param {Object} job - Job data
-     * @param {Object} browser - Pre-initialized browser instance
-     * @param {Object} proxy - Proxy configuration
      * @returns {Promise<Object>} Processing result
      */
-    async processJob(job, browser, proxy) {
+    async processJob(job) {
         try {
             // Use the pre-initialized browser to process the job
-            const result = await this.processJobWithBrowser(job, browser, proxy);
+            const result = await this.processJobWithBrowser(job);
 
             if (result.success) {
                 return {
@@ -218,51 +201,40 @@ class WorkerCrawler {
     /**
      * Process job using pre-initialized browser
      * @param {Object} job - Job data
-     * @param {Object} browser - Browser instance
-     * @param {Object} proxy - Proxy configuration
      * @returns {Promise<Object>} Processing result
      */
-    async processJobWithBrowser(job, browser, proxy) {
-        const { request_id, url, home_url } = job;
-
+    async processJobWithBrowser(job) {
         try {
-            // Check if browser is still connected
-            if (!browser.isConnected()) {
-                logger.warn(`Browser disconnected for worker ${process.pid}, will reinitialize`);
-                return {
-                    success: false,
-                    error: 'Browser disconnected',
-                    browserError: true
-                };
+            if (!this.browser || !this.browser.isConnected()) {
+                await this.reinitializeBrowser();
             }
 
-            // Use the crawler service to process the job with browser-only crawling
-            const result = await this.crawlerService.processQueuedJobWithBrowser(job, proxy);
-
-            if (result.success) {
-                logger.info(`Worker ${process.pid} successfully processed job ${request_id} using browser crawling`);
-                return {
-                    success: true,
-                    data: result.data
-                };
-            } else {
-                logger.error(`Worker ${process.pid} failed to process job ${request_id}: ${result.error}`);
-                return {
-                    success: false,
-                    error: result.error
-                };
-            }
+            const result = await this.crawlerService.processQueuedJobWithBrowser(job);
+            return result;
         } catch (error) {
-            logger.error(`Worker ${process.pid} browser processing error:`, error);
-            return {
-                success: false,
-                error: error.message,
-                browserError: true
-            };
+            // Check for Runtime.callFunctionOn timeout
+            if (error.message.includes('Runtime.callFunctionOn timed out')) {
+                logger.warn(`Runtime.callFunctionOn timeout detected, recreating browser...`);
+
+                // Get current proxy from job or use null
+                const proxy = job.proxy || null;
+
+                // Recreate browser
+                const { browser, browserId } = await this.browserPoolManager.handleRuntimeError(proxy);
+
+                // Update worker's browser
+                this.browser = browser;
+                this.browserId = browserId;
+
+                // Retry job with new browser
+                logger.info(`Retrying job with new browser ${browserId}`);
+                const result = await this.crawlerService.processQueuedJobWithBrowser(job);
+                return result;
+            }
+
+            throw error;
         }
     }
-
-
 
     /**
      * Log worker statistics
@@ -277,7 +249,7 @@ class WorkerCrawler {
             failedJobs: this.failedJobs,
             activeJobs: this.activeJobs,
             browserConnected: browserConnected,
-            proxyId: this.proxy?.id,
+            browserId: this.browserId,
             uptimeMinutes: uptimeMinutes,
             successRate: this.processedJobs / (this.processedJobs + this.failedJobs) * 100 || 0
         });
@@ -297,19 +269,17 @@ class WorkerCrawler {
         }
 
         // Close browser instance
-        if (this.browser) {
+        if (this.browser && this.browser.isConnected()) {
             try {
-                if (this.browser.isConnected()) {
-                    await this.browser.close();
-                    logger.info(`Closed browser for worker ${process.pid}`);
-                }
+                await this.browser.close();
+                logger.info(`Closed browser ${this.browserId} for worker ${process.pid}`);
             } catch (error) {
                 logger.error(`Failed to close browser for worker ${process.pid}:`, error);
             }
         }
 
         this.browser = null;
-        this.proxy = null;
+        this.browserId = null;
 
         await this.crawlerService.cleanup();
         logger.info(`Worker crawler ${process.pid} stopped`);

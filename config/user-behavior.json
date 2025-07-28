@@ -12,7 +12,7 @@
         },
         "3": {
             "action": "scrolldown_to_element",
-            "selector": ".go-category",
+            "selector": "#categoryBestMenu",
             "description": "Scroll to search bar"
         },
         "4": {
@@ -36,29 +36,17 @@
             "description": "Navigate to target product page"
         },
         "8": {
-            "action": "wait",
-            "duration": "1s",
-            "description": "Brief pause"
+            "action": "wait_to_load_element",
+            "selector": "#wa-config",
+            "description": "Wait for product detail content to load"
         },
         "9": {
-            "action": "screenshot",
-            "description": "Take screenshot of the page"
-        },
-        "10": {
             "action": "wait",
             "duration": "1s",
             "description": "Brief pause"
         },
-        "11": {
+        "10": {
             "action": "scrape",
-            "selectors": {
-                "name": ".product-title .twc-font-bold",
-                "price": ".final-price-amount",
-                "description": ".prod-description__content",
-                "thumbnail": ".product-image img",
-                "images": ".product-detail-content-inside img",
-                "text": ".product-detail-content-inside"
-            },
             "description": "Extract product data"
         }
     },
@@ -95,13 +83,6 @@
         },
         "7": {
             "action": "scrape",
-            "selectors": {
-                "name": ".h1_product",
-                "price": ".product_price strong",
-                "description": ".product_article",
-                "image": ".product_image img",
-                "stock": ".product_option_area"
-            },
             "description": "Extract product data"
         }
     },
@@ -138,13 +119,6 @@
         },
         "7": {
             "action": "scrape",
-            "selectors": {
-                "name": ".product_name",
-                "price": ".product_price strong",
-                "description": ".product_description",
-                "image": ".product_image img",
-                "stock": ".product_option"
-            },
             "description": "Extract product data"
         }
     },
@@ -176,13 +150,6 @@
         },
         "6": {
             "action": "scrape",
-            "selectors": {
-                "name": "h1, .title, .product-title",
-                "price": ".price, .cost, .amount",
-                "description": ".description, .desc, .content",
-                "image": "img[src*='product'], img[src*='item']",
-                "stock": ".stock, .availability"
-            },
             "description": "Extract basic product data"
         }
     }

@@ -22,6 +22,30 @@ class CoupangStrategy extends BaseCrawlerStrategy {
         return this.isMobile ? 'https://m.coupang.com' : 'https://www.coupang.com';
     }
 
+    getPrice(price) {
+        // Format price as price_formatted = f"{price_number:,}원"
+        let priceNumber = 0;
+        let priceFormatted = '';
+
+        if (typeof price === 'string') {
+            // Remove non-numeric characters except dot and comma
+            let numeric = price.replace(/[^\d.,]/g, '');
+            // Replace comma with nothing, then parse as float or int
+            numeric = numeric.replace(/,/g, '');
+            priceNumber = parseInt(numeric, 10);
+        } else if (typeof price === 'number') {
+            priceNumber = price;
+        }
+
+        if (!isNaN(priceNumber) && priceNumber > 0) {
+            priceFormatted = `${priceNumber.toLocaleString('ko-KR')}원`;
+        } else {
+            priceFormatted = '';
+        }
+
+        return priceFormatted;
+    }
+
     getSelectors() {
         // Fallback selectors for when JSON-LD is not available
         return {
@@ -30,7 +54,7 @@ class CoupangStrategy extends BaseCrawlerStrategy {
             skuImages: ".product-sku-image img",
             brand: ".product-brand-name",
             price: ".final-price-amount",
-            description: ".prod-description__content",
+            description: 'meta[name="description"]@content',
             thumbnails: ".product-image img",
             images: ".product-detail-content-inside img",
             text: ".product-detail-content-inside",
@@ -38,7 +62,8 @@ class CoupangStrategy extends BaseCrawlerStrategy {
             brand: '.prod-brand-name',
             productId: '[data-product-id]',
             itemId: '[data-product-id]',
-            vendorId: '[data-vendor-item-id]'
+            vendorId: '[data-vendor-item-id]',
+            gifs: '.product-detail-content-inside img'
         };
     }
 

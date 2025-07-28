@@ -79,6 +79,10 @@ class BaseCrawlerStrategy {
         throw new Error('convertToMobileUrl method must be implemented by subclass');
     }
 
+    getPrice(price) {
+        return price;
+    }
+
     /**
      * Wait for a random amount of time to simulate human behavior
      * @param {number} min - Minimum wait time in milliseconds
@@ -171,13 +175,33 @@ class BaseCrawlerStrategy {
 
             // Fallback CSS selector extraction
             const getText = (selector) => {
-                const element = document.querySelector(selector);
-                return element ? element.textContent.trim() : '';
+                if (!selector) return '';
+                const match = selector.match(/^(.*?)@([\w-]+)$/);
+                let base = selector, attr = null;
+                if (match) {
+                    base = match[1];
+                    attr = match[2];
+                }
+                const el = document.querySelector(base);
+                if (!el) return '';
+                if (attr) return el.getAttribute(attr) || '';
+                if (base.startsWith('meta')) return el.getAttribute('content') || '';
+                return el.textContent ? el.textContent.trim() : '';
             };
 
             const getImages = (selector) => {
                 const elements = document.querySelectorAll(selector);
-                return Array.from(elements).map(img => img.src || img.dataset.src).filter(Boolean);
+                return Array.from(elements)
+                    .map(img => img.src || img.dataset.src)
+                    .filter(src => src && !src.toLowerCase().endsWith('.gif'));
+            };
+
+            const getGifs = (selector) => {
+                if (!selector) return [];
+                const elements = document.querySelectorAll(selector);
+                return Array.from(elements)
+                    .map(img => img.src || img.dataset.src)
+                    .filter(src => src && src.toLowerCase().endsWith('.gif'));
             };
 
             const getUrl = () => {
@@ -217,6 +241,8 @@ class BaseCrawlerStrategy {
 
             const pageThumbnails = getImages(selectors.thumbnails);
 
+            let price = productInfo.price || getText(selectors.price) || '';
+
             // Fallback to CSS selectors if JSON-LD data is incomplete
             return {
                 name: productInfo.name || getText(selectors.name) || '',
@@ -228,7 +254,7 @@ class BaseCrawlerStrategy {
                 image: productInfo.image || pageThumbnails[0] || '',
                 sku_images: getImages(selectors.skuImages) || [],
                 thumbnails: productInfo.thumbnails || getImages(selectors.thumbnails) || [],
-                price: productInfo.price || getText(selectors.price) || '',
+                price: price,
                 currency: productInfo.currency || 'KRW',
                 url: url,
                 url_crawl: url,
@@ -238,7 +264,7 @@ class BaseCrawlerStrategy {
                 images: getImages(selectors.images) || [],
                 text: getText(selectors.text) || '',
                 iframes: [],
-                gifs: [],
+                gifs: getGifs(selectors.gifs) || [],
                 item_id: productInfo.itemId || getText(selectors.itemId) || '',
                 vendor_id: productInfo.vendorId || getText(selectors.vendorId) || '',
                 jsonLdData: jsonLdData // Return jsonLdData to process outside
@@ -256,6 +282,7 @@ class BaseCrawlerStrategy {
         productData.product_id = metadata.productId;
         productData.item_id = metadata.itemId;
         productData.vendor_id = metadata.vendorItemId;
+        productData.price = this.getPrice(productData.price);
 
         function isValidProductData(productData) {
             return productData.name && productData.name.length > 0 && (productData.price && productData.price.length > 0 || productData.thumbnails && productData.thumbnails.length > 0);
@@ -515,12 +542,15 @@ class BaseCrawlerStrategy {
      */
     async crawlWithBrowser(url, proxy, logObject) {
         let page;
+        let browserId;
 
         try {
             logObject.addStep('browser_tab_request', { proxy: proxy?.id });
 
             // Get a tab from the browser pool
-            page = await browserPoolManager.getTab(proxy);
+            const tabResult = await browserPoolManager.getTab(proxy);
+            page = tabResult.page;
+            browserId = tabResult.browserId;
 
             // Set appropriate user agent based on isMobile flag
             let userAgentString = this.userAgent.toString();
@@ -528,12 +558,13 @@ class BaseCrawlerStrategy {
             await page.setUserAgent(userAgentString);
             logObject.addStep('user_agent_set', {
                 userAgent: userAgentString,
-                isMobile: this.isMobile
+                isMobile: this.isMobile,
+                browserId: browserId
             });
 
             // Execute behavior sequence
             const homeUrl = this.getHomeUrl(true);
-            logObject.addStep('behavior_execution_start', { domain: this.domain });
+            logObject.addStep('behavior_execution_start', { domain: this.domain, browserId: browserId });
 
             const behaviorResult = await this.behaviorExecutor.executeBehaviorSequence(
                 page,
@@ -543,58 +574,30 @@ class BaseCrawlerStrategy {
                 logObject
             );
 
-            console.log("behaviorResult", behaviorResult);
-
             if (behaviorResult.success) {
-                // Extract final product data from the last step (scraping step)
-                const scrapingSteps = Object.keys(behaviorResult.data).filter(key =>
-                    behaviorResult.data[key] && behaviorResult.data[key].name
-                );
+                const behaviorData = behaviorResult.data;
 
-                console.log("scrapingSteps", scrapingSteps);
+                const lastKeyBehaviorData = Object.keys(behaviorData)[Object.keys(behaviorData).length - 1];
+                const productData = behaviorData[lastKeyBehaviorData];
 
-                if (scrapingSteps.length > 0) {
-                    const lastScrapingStep = scrapingSteps[scrapingSteps.length - 1];
-                    const productData = behaviorResult.data[lastScrapingStep];
+                logObject.addStep('behavior_execution_success', {
+                    data: behaviorResult.data,
+                    browserId: browserId
+                });
 
-                    logObject.addStep('browser_crawl_success', {
-                        behaviorSteps: Object.keys(behaviorResult.data).length,
-                        scrapingSteps: scrapingSteps.length
-                    });
-
-                    return {
-                        success: true,
-                        data: productData,
-                        behaviorData: behaviorResult.data
-                    };
-                } else {
-
-                    const pageContent = await page.content();
-                    FileUtils.saveHtmlToFile('page-1', pageContent || '', logObject);
-
-                    // Fallback to traditional extraction if behavior sequence didn't scrape
-                    const productData = await this.extractProductData(page, url);
-
-                    logObject.addStep('fallback_extraction', { method: 'traditional' });
-
-                    if (!productData) {
-                        return {
-                            success: false,
-                            error: 'Invalid product data',
-                        };
-                    }
-
-                    return {
-                        success: true,
-                        data: productData,
-                        behaviorData: behaviorResult.data
-                    };
-                }
+                return {
+                    success: true,
+                    data: productData,
+                    method: 'behavior'
+                };
             } else {
-                logObject.addStep('behavior_execution_failed', { error: behaviorResult.error });
+                logObject.addStep('behavior_execution_failed', {
+                    error: behaviorResult.error,
+                    browserId: browserId
+                });
 
-                const pageContent = await page.content();
-                FileUtils.saveHtmlToFile('page-2', pageContent || '', logObject);
+                // const pageContent = await page.content();
+                // FileUtils.saveHtmlToFile('page-2', pageContent || '', logObject);
 
                 // Fallback to traditional crawling
                 const productData = await this.extractProductData(page, url);
@@ -615,7 +618,10 @@ class BaseCrawlerStrategy {
 
         } catch (error) {
             logger.error('Browser crawling failed:', error);
-            logObject.addStep('browser_crawl_error', { error: error.message });
+            logObject.addStep('browser_crawl_error', {
+                error: error.message,
+                browserId: browserId
+            });
 
             return {
                 success: false,
@@ -623,8 +629,8 @@ class BaseCrawlerStrategy {
             };
         } finally {
             // Release the tab back to the pool
-            if (page) {
-                await browserPoolManager.releaseTab(page, proxy);
+            if (page && browserId) {
+                await browserPoolManager.releaseTab(page, browserId);
             }
         }
     }

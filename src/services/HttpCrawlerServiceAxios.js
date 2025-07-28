@@ -136,7 +136,7 @@ class HttpCrawlerServiceAxios {
             // Make HTTP request with proper error handling
             let response = await this.makeHttpRequest(url, axiosConfig, logObject);
 
-            FileUtils.saveHtmlToFile('crawl', response, logObject);
+            // FileUtils.saveHtmlToFile('crawl', response, logObject);
 
             logObject.addStep('http_request_success', {
                 statusCode: response.status,
@@ -600,8 +600,18 @@ class HttpCrawlerServiceAxios {
 
         // Fallback CSS selector extraction
         const getText = (selector) => {
-            const element = $(selector).first();
-            return element.length ? element.text().trim() : '';
+            if (!selector) return '';
+            const match = selector.match(/^(.*?)@([\w-]+)$/);
+            let base = selector, attr = null;
+            if (match) {
+                base = match[1];
+                attr = match[2];
+            }
+            const el = document.querySelector(base);
+            if (!el) return '';
+            if (attr) return el.getAttribute(attr) || '';
+            if (base.startsWith('meta')) return el.getAttribute('content') || '';
+            return el.textContent ? el.textContent.trim() : '';
         };
 
         const getImages = (selector) => {
@@ -688,7 +698,7 @@ class HttpCrawlerServiceAxios {
             image: productInfo.image || getImages(selectors.mainImage)[0] || '',
             sku_images: getImages(selectors.skuImages) || [],
             thumbnails: productInfo.thumbnails || getImages(selectors.thumbnails) || [],
-            price: productInfo.price || getText(selectors.price) || '',
+            price: strategy.getPrice(productInfo.price || getText(selectors.price) || ''),
             currency: productInfo.currency || 'KRW',
             url: url,
             url_crawl: url,
@@ -1154,7 +1164,7 @@ class HttpCrawlerServiceAxios {
             // Make request to the redirect URL using the same config
             const response = await this.makeHttpRequest(redirectUrl, axiosConfig, logObject);
 
-            const filePath = FileUtils.saveHtmlToFile('follow-redirect', response, logObject);
+            // const filePath = FileUtils.saveHtmlToFile('follow-redirect', response, logObject);
             console.log("followRedirectFilePath", filePath);
 
             // Check if this is also a redirect page

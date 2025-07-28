@@ -17,6 +17,16 @@ class ProxyManager {
         this.usedProxies = new Set();
         this.proxyFailures = new Map();
         this.maxFailures = this.proxyConfig.proxy_settings.max_failures;
+
+        // Intelligent routing properties (merged from ProxyRouter)
+        this.proxyUsage = new Map(); // Track usage per proxy
+        this.proxyRouterFailures = new Map(); // Track failures per proxy for intelligent routing
+        this.lastUsed = new Map(); // Track last used time per proxy
+
+        // Start cleanup interval
+        setInterval(() => {
+            this.cleanupStats();
+        }, 60 * 60 * 1000); // Clean every hour
     }
 
     loadProxyConfig() {
@@ -29,6 +39,281 @@ class ProxyManager {
             return {};
         }
     }
+
+    /**
+     * INTELLIGENT PROXY SELECTION METHODS (merged from ProxyRouter)
+     */
+
+    /**
+     * Select best proxy for a request using intelligent routing
+     * @param {Array} availableProxies - Available proxy list
+     * @param {string} url - Target URL
+     * @returns {Object} Selected proxy
+     */
+    selectProxyForRequest(availableProxies, url) {
+        if (!availableProxies || availableProxies.length === 0) {
+            return null;
+        }
+
+        // Filter out inactive and failed proxies
+        const activeProxies = availableProxies.filter(proxy => {
+            if (!proxy.active) return false;
+
+            // Check traditional failure count
+            const traditionalFailures = this.proxyFailures.get(proxy.id) || 0;
+            if (traditionalFailures >= this.maxFailures) return false;
+
+            return true;
+        });
+
+        if (activeProxies.length === 0) {
+            logger.warn('No active proxies found for intelligent selection');
+            return null;
+        }
+
+        // If only one proxy, return it
+        if (activeProxies.length === 1) {
+            const selectedProxy = activeProxies[0];
+            this.recordProxyUsage(selectedProxy);
+            return selectedProxy;
+        }
+
+        // Score proxies based on various factors
+        const scoredProxies = activeProxies.map(proxy => {
+            const score = this.calculateProxyScore(proxy, url);
+            return { proxy, score };
+        });
+
+        // Sort by score (higher is better)
+        scoredProxies.sort((a, b) => b.score - a.score);
+
+        const selectedProxy = scoredProxies[0].proxy;
+        this.recordProxyUsage(selectedProxy);
+
+        logger.debug(`Intelligently selected proxy ${selectedProxy.host}:${selectedProxy.port} (score: ${scoredProxies[0].score.toFixed(2)}) for ${url}`);
+        return selectedProxy;
+    }
+
+    /**
+     * Calculate proxy score based on usage, failures, and other factors
+     * @param {Object} proxy - Proxy configuration
+     * @param {string} url - Target URL
+     * @returns {number} Proxy score (higher is better)
+     */
+    calculateProxyScore(proxy, url) {
+        let score = 100; // Base score
+
+        const proxyKey = `${proxy.host}:${proxy.port}`;
+
+        // Factor 1: Usage count (less used = higher score)
+        const usageCount = this.proxyUsage.get(proxyKey) || 0;
+        score -= usageCount * 5; // Penalty for heavy usage
+
+        // Factor 2: Intelligent routing failure rate (fewer failures = higher score)
+        const routingFailures = this.proxyRouterFailures.get(proxyKey) || 0;
+        score -= routingFailures * 10; // Heavy penalty for failures
+
+        // Factor 3: Traditional failure count
+        const traditionalFailures = this.proxyFailures.get(proxy.id) || 0;
+        score -= traditionalFailures * 15; // Very heavy penalty for traditional failures
+
+        // Factor 4: Time since last use (longer = higher score)
+        const lastUsed = this.lastUsed.get(proxyKey) || 0;
+        const timeSinceLastUse = Date.now() - lastUsed;
+        score += Math.min(timeSinceLastUse / 1000, 50); // Up to 50 points for cooldown
+
+        // Factor 5: Country preference for certain domains
+        const domain = this.extractDomain(url);
+        if (this.isCountryPreferred(domain, proxy.country)) {
+            score += 20; // Bonus for country match
+        }
+
+        // Factor 6: Proxy id preference
+        if (proxy.id === 'brightdata-proxy') {
+            score += 10; // Preference for brightdata proxies
+        }
+
+        // Factor 7: Korean proxy preference (legacy behavior)
+        if (proxy.country === 'KR') {
+            score += 15; // Bonus for Korean proxies
+        }
+
+        return Math.max(score, 0); // Ensure non-negative score
+    }
+
+    /**
+     * Record proxy usage for intelligent routing
+     * @param {Object} proxy - Proxy configuration
+     */
+    recordProxyUsage(proxy) {
+        const proxyKey = `${proxy.host}:${proxy.port}`;
+
+        // Update usage count
+        const currentUsage = this.proxyUsage.get(proxyKey) || 0;
+        this.proxyUsage.set(proxyKey, currentUsage + 1);
+
+        // Update last used time
+        this.lastUsed.set(proxyKey, Date.now());
+
+        // Also add to traditional used proxies set
+        this.usedProxies.add(proxy.id);
+    }
+
+    /**
+     * Record proxy failure for intelligent routing
+     * @param {Object} proxy - Proxy configuration
+     * @param {string} error - Error message
+     */
+    recordProxyFailure(proxy, error) {
+        if (!proxy) return;
+
+        const proxyKey = `${proxy.host}:${proxy.port}`;
+
+        // Update intelligent routing failure count
+        const currentFailures = this.proxyRouterFailures.get(proxyKey) || 0;
+        this.proxyRouterFailures.set(proxyKey, currentFailures + 1);
+
+        // Also record in traditional failure tracking
+        this.markProxyAsFailed(proxy.id);
+
+        logger.warn(`Recorded intelligent routing failure for proxy ${proxyKey}: ${error}`);
+
+        // Reset failure count after some time
+        setTimeout(() => {
+            const failures = this.proxyRouterFailures.get(proxyKey) || 0;
+            if (failures > 0) {
+                this.proxyRouterFailures.set(proxyKey, Math.max(0, failures - 1));
+            }
+        }, 300000); // Reset 1 failure every 5 minutes
+    }
+
+    /**
+     * Record proxy success for intelligent routing
+     * @param {Object} proxy - Proxy configuration
+     */
+    recordProxySuccess(proxy) {
+        if (!proxy) return;
+
+        const proxyKey = `${proxy.host}:${proxy.port}`;
+
+        // Reduce intelligent routing failure count on success
+        const currentFailures = this.proxyRouterFailures.get(proxyKey) || 0;
+        if (currentFailures > 0) {
+            this.proxyRouterFailures.set(proxyKey, currentFailures - 1);
+        }
+    }
+
+    /**
+     * Extract domain from URL
+     * @param {string} url - URL
+     * @returns {string} Domain
+     */
+    extractDomain(url) {
+        try {
+            return new URL(url).hostname.toLowerCase();
+        } catch (error) {
+            return '';
+        }
+    }
+
+    /**
+     * Check if country is preferred for a domain
+     * @param {string} domain - Domain name
+     * @param {string} country - Country code
+     * @returns {boolean} True if country is preferred
+     */
+    isCountryPreferred(domain, country) {
+        const countryPreferences = {
+            'coupang.com': ['KR'],
+            'naver.com': ['KR'],
+            '11st.co.kr': ['KR'],
+            'gmarket.co.kr': ['KR'],
+            'auction.co.kr': ['KR'],
+            'rakuten.co.jp': ['JP'],
+            'amazon.co.jp': ['JP'],
+            'yahoo.co.jp': ['JP'],
+            'shopee.vn': ['VN'],
+            'tiki.vn': ['VN'],
+            'lazada.vn': ['VN']
+        };
+
+        // Check exact domain match
+        if (countryPreferences[domain]) {
+            return countryPreferences[domain].includes(country);
+        }
+
+        // Check if domain contains country-specific patterns
+        if (domain.includes('.kr') || domain.includes('korea')) {
+            return country === 'KR';
+        }
+        if (domain.includes('.jp') || domain.includes('japan')) {
+            return country === 'JP';
+        }
+        if (domain.includes('.vn') || domain.includes('vietnam')) {
+            return country === 'VN';
+        }
+
+        return false;
+    }
+
+    /**
+     * Get intelligent routing statistics
+     * @returns {Object} Proxy routing statistics
+     */
+    getIntelligentRoutingStats() {
+        const stats = {
+            totalProxies: this.proxyUsage.size,
+            usage: {},
+            routingFailures: {},
+            lastUsed: {}
+        };
+
+        // Convert Maps to Objects for easier reading
+        for (const [proxyKey, usage] of this.proxyUsage) {
+            stats.usage[proxyKey] = usage;
+        }
+
+        for (const [proxyKey, failures] of this.proxyRouterFailures) {
+            stats.routingFailures[proxyKey] = failures;
+        }
+
+        for (const [proxyKey, lastUsed] of this.lastUsed) {
+            stats.lastUsed[proxyKey] = new Date(lastUsed).toISOString();
+        }
+
+        return stats;
+    }
+
+    /**
+     * Reset intelligent routing statistics
+     */
+    resetIntelligentRoutingStats() {
+        this.proxyUsage.clear();
+        this.proxyRouterFailures.clear();
+        this.lastUsed.clear();
+        logger.info('Intelligent proxy routing statistics reset');
+    }
+
+    /**
+     * Clean up old statistics
+     */
+    cleanupStats() {
+        const now = Date.now();
+        const maxAge = 24 * 60 * 60 * 1000; // 24 hours
+
+        // Clean up old last used entries
+        for (const [proxyKey, lastUsed] of this.lastUsed) {
+            if (now - lastUsed > maxAge) {
+                this.lastUsed.delete(proxyKey);
+                this.proxyUsage.delete(proxyKey);
+                // Keep failures for longer to avoid reusing bad proxies
+            }
+        }
+    }
+
+    /**
+     * EXISTING PROXY MANAGER METHODS (updated)
+     */
 
     /**
      * Get current GMT hour
@@ -193,7 +478,8 @@ class ProxyManager {
     }
 
     /**
-     * Select a proxy with preference for South Korea
+     * Select a proxy with preference for South Korea (legacy method, now uses intelligent routing as fallback)
+     * @param {Array} available - Available proxies
      * @param {Array} excludeProxyIds - List of proxy IDs to exclude
      * @returns {Object|null} Selected proxy or null if none available
      */
@@ -206,10 +492,6 @@ class ProxyManager {
                 if (this.usedProxies.has(proxy.id)) {
                     return false;
                 }
-                // const failures = this.proxyFailures.get(proxy.id) || 0;
-                // if (failures >= this.maxFailures) {
-                //     return false;
-                // }
                 if (excludeProxyIds.includes(proxy.id)) {
                     return false;
                 }
@@ -237,7 +519,7 @@ class ProxyManager {
             logger.info(`Selected proxy: ${selectedProxy.id} (${selectedProxy.country})`);
         }
 
-        this.usedProxies.add(selectedProxy.id);
+        this.recordProxyUsage(selectedProxy);
 
         return selectedProxy;
     }
@@ -260,7 +542,6 @@ class ProxyManager {
         const proxyUrl = `${proxy.type}://${encodedUsername}:${encodedPassword}@${proxy.host}:${port}`;
 
         console.log(`Creating proxy agent for ${proxy.id}: ${proxy.type}://${proxy.host}:${port}`);
-
 
         try {
             let proxyAgent;
@@ -333,7 +614,7 @@ class ProxyManager {
     }
 
     /**
-     * Mark proxy as failed
+     * Mark proxy as failed (traditional method)
      * @param {string} proxyId - Proxy ID
      */
     markProxyAsFailed(proxyId) {
@@ -356,7 +637,7 @@ class ProxyManager {
     }
 
     /**
-     * Get proxy statistics
+     * Get comprehensive proxy statistics
      * @returns {Object} Proxy statistics
      */
     getProxyStats() {
@@ -364,11 +645,15 @@ class ProxyManager {
         const koreanProxies = availableProxies.filter(proxy => proxy.country === 'KR');
 
         return {
+            // Traditional stats
             totalProxies: this.proxies.length,
             availableProxies: availableProxies.length,
             koreanProxies: koreanProxies.length,
             failedProxies: Array.from(this.proxyFailures.entries()).filter(([_, failures]) => failures >= this.maxFailures).length,
-            currentGMTHour: this.getCurrentGMTHour()
+            currentGMTHour: this.getCurrentGMTHour(),
+
+            // Intelligent routing stats
+            intelligentRouting: this.getIntelligentRoutingStats()
         };
     }
 }

@@ -550,8 +550,18 @@ class HttpCrawlerService {
 
         // Fallback CSS selector extraction
         const getText = (selector) => {
-            const element = $(selector).first();
-            return element.length ? element.text().trim() : '';
+            if (!selector) return '';
+            const match = selector.match(/^(.*?)@([\w-]+)$/);
+            let base = selector, attr = null;
+            if (match) {
+                base = match[1];
+                attr = match[2];
+            }
+            const el = document.querySelector(base);
+            if (!el) return '';
+            if (attr) return el.getAttribute(attr) || '';
+            if (base.startsWith('meta')) return el.getAttribute('content') || '';
+            return el.textContent ? el.textContent.trim() : '';
         };
 
         const getImages = (selector) => {
@@ -625,6 +635,8 @@ class HttpCrawlerService {
             metadata: metadata
         });
 
+        let price = productInfo.price || getText(selectors.price) || '';
+
         // Fallback to CSS selectors if JSON-LD data is incomplete
         return {
             name: productInfo.name || getText(selectors.name) || '',
@@ -635,7 +647,7 @@ class HttpCrawlerService {
             image: productInfo.image || getImages(selectors.mainImage)[0] || '',
             sku_images: getImages(selectors.skuImages) || [],
             thumbnails: productInfo.thumbnails || getImages(selectors.thumbnails) || [],
-            price: productInfo.price || getText(selectors.price) || '',
+            price: strategy.getPrice(price),
             currency: productInfo.currency || 'KRW',
             url: url,
             url_crawl: url,

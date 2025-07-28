@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import logger from '../utils/logger.js';
+import StrategyFactory from '../strategies/StrategyFactory.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -9,6 +10,7 @@ const __dirname = path.dirname(__filename);
 class BehaviorExecutor {
     constructor() {
         this.behaviorConfig = this.loadBehaviorConfig();
+        this.strategyFactory = new StrategyFactory();
     }
 
     /**
@@ -117,6 +119,9 @@ class BehaviorExecutor {
                 case 'wait':
                     return await this.executeWait(page, step, logObject);
 
+                case 'wait_to_load_element':
+                    return await this.executeWaitToLoadElement(page, step, logObject);
+
                 case 'scrolldown_to_element':
                     return await this.executeScrollToElement(page, step, logObject);
 
@@ -190,6 +195,16 @@ class BehaviorExecutor {
         return {
             success: true,
             data: { waited: duration }
+        };
+    }
+
+    async executeWaitToLoadElement(page, step, logObject) {
+        const selector = step.selector;
+        logObject.addStep('wait_to_load_element_action', { selector });
+        await page.waitForSelector(selector, { timeout: 5000 });
+        return {
+            success: true,
+            data: { waited: selector }
         };
     }
 
@@ -286,56 +301,181 @@ class BehaviorExecutor {
      * @returns {Promise<Object>} Execution result
      */
     async executeScrape(page, step, url, logObject) {
-        const selectors = step.selectors;
+        const strategy = this.strategyFactory.getStrategy(url, null, null);
+        if (!strategy) {
+            throw new Error(`No strategy found for URL: ${url}`);
+        }
+
+        const selectors = strategy.getSelectors();
+        const jsonLdMapping = strategy.getJsonLdMapping();
 
         logObject.addStep('scrape_action', { selectors: Object.keys(selectors) });
 
-        const productData = await page.evaluate((selectors, url) => {
+        const productData = await page.evaluate((selectors, url, domain, jsonLdMapping) => {
+
+            // Helper function to get value from nested object path
+            const getNestedValue = (obj, path) => {
+                return path.split('.').reduce((current, key) => {
+                    if (current && typeof current === 'object') {
+                        // Handle array access like image[0]
+                        if (key.includes('[') && key.includes(']')) {
+                            const arrayKey = key.split('[')[0];
+                            const index = parseInt(key.split('[')[1].split(']')[0]);
+                            return current[arrayKey] && current[arrayKey][index];
+                        }
+                        if (key.includes('%')) {
+                            const [key1, key2] = key.split('%');
+                            return current[key1] && current[key1].includes(key2);
+                        }
+                        return current[key];
+                    }
+                    return null;
+                }, obj);
+            };
+
+            // Extract JSON-LD data
+            const extractJsonLd = () => {
+                const jsonLdScripts = document.querySelectorAll('script[type="application/ld+json"]');
+                const jsonLdData = [];
+
+                jsonLdScripts.forEach(script => {
+                    try {
+                        const data = JSON.parse(script.textContent);
+                        if (Array.isArray(data)) {
+                            jsonLdData.push(...data);
+                        } else {
+                            jsonLdData.push(data);
+                        }
+                    } catch (error) {
+                        console.error('Error parsing JSON-LD:', error);
+                    }
+                });
+
+                return jsonLdData;
+            };
+
+            // Fallback CSS selector extraction
             const getText = (selector) => {
-                const element = document.querySelector(selector);
-                return element ? element.textContent.trim() : '';
+                if (!selector) return '';
+                const match = selector.match(/^(.*?)@([\w-]+)$/);
+                let base = selector, attr = null;
+                if (match) {
+                    base = match[1];
+                    attr = match[2];
+                }
+                const el = document.querySelector(base);
+                if (!el) return '';
+                if (attr) return el.getAttribute(attr) || '';
+                if (base.startsWith('meta')) return el.getAttribute('content') || '';
+                return el.textContent ? el.textContent.trim() : '';
             };
 
             const getImages = (selector) => {
                 const elements = document.querySelectorAll(selector);
-                return Array.from(elements).map(img => img.src || img.dataset.src).filter(Boolean);
+                return Array.from(elements)
+                    .map(img => img.src || img.dataset.src)
+                    .filter(src => src && !src.toLowerCase().endsWith('.gif'));
+            };
+
+            const getGifs = (selector) => {
+                if (!selector) return [];
+                const elements = document.querySelectorAll(selector);
+                return Array.from(elements)
+                    .map(img => img.src || img.dataset.src)
+                    .filter(src => src && src.toLowerCase().endsWith('.gif'));
             };
 
             const getUrl = () => {
                 try {
                     return new URL(window.location.href);
                 } catch (error) {
-                    return new URL(url);
+                    return null;
                 }
             };
 
             const urlObj = getUrl();
-            const domain = urlObj.hostname.replace('www.', '');
+            const jsonLdData = extractJsonLd();
 
+            // Find product data from JSON-LD
+            const productJsonLd = jsonLdData.find(data =>
+                data['@type'] === 'Product' ||
+                data['@type'] === 'ItemPage' ||
+                (data['@graph'] && data['@graph'].find(item => item['@type'] === 'Product'))
+            );
+
+            let productInfo = {};
+
+            if (productJsonLd) {
+                // Extract from JSON-LD
+                const product = productJsonLd['@type'] === 'Product' ? productJsonLd :
+                    productJsonLd['@graph'] ? productJsonLd['@graph'].find(item => item['@type'] === 'Product') : null;
+
+                if (product) {
+                    Object.keys(jsonLdMapping).forEach(key => {
+                        const value = getNestedValue(product, jsonLdMapping[key]);
+                        if (value !== null && value !== undefined) {
+                            productInfo[key] = value;
+                        }
+                    });
+                }
+            }
+
+            const pageThumbnails = getImages(selectors.thumbnails);
+
+            let price = productInfo.price || getText(selectors.price) || '';
+
+            // Fallback to CSS selectors if JSON-LD data is incomplete
             return {
-                name: getText(selectors.name) || '',
-                description: getText(selectors.description) || '',
-                stock: getText(selectors.stock) ? 1 : 0,
+                name: productInfo.name || getText(selectors.name) || '',
+                description: productInfo.description || getText(selectors.description) || '',
+                stock: productInfo.availability ? (productInfo.availability.includes('InStock') ? 1 : 0) : (getText(selectors.stock) ? 1 : 0),
                 domain: domain,
-                brand: getText(selectors.brand) || '',
-                image: getImages(selectors.image)[0] || '',
-                sku_images: getImages(selectors.sku_images) || [],
-                thumbnails: getImages(selectors.thumbnails) || [],
-                price: getText(selectors.price) || '',
+                sku: productInfo.sku || getText(selectors.sku) || '',
+                brand: productInfo.brand || getText(selectors.brand) || '',
+                image: productInfo.image || pageThumbnails[0] || '',
+                sku_images: getImages(selectors.skuImages) || [],
+                thumbnails: productInfo.thumbnails || getImages(selectors.thumbnails) || [],
+                price: strategy.getPrice(price),
+                currency: productInfo.currency || 'KRW',
                 url: url,
-                url_crawl: window.location.href,
-                base_url: `${urlObj.protocol}//${urlObj.host}`,
+                url_crawl: url,
+                base_url: urlObj ? `${urlObj.protocol}//${urlObj.host}` : '',
                 store_name: domain,
-                show_free_shipping: getText(selectors.free_shipping) ? 1 : 0,
-                meta_url: url,
-                item_id: getText(selectors.item_id) || '',
-                vendor_id: getText(selectors.vendor_id) || '',
+                show_free_shipping: getText(selectors.freeShipping) ? 1 : 0,
                 images: getImages(selectors.images) || [],
-                text: document.body.textContent || '',
+                text: getText(selectors.text) || '',
                 iframes: [],
-                gifs: []
+                gifs: getGifs(selectors.gifs) || [],
+                item_id: productInfo.itemId || getText(selectors.itemId) || '',
+                vendor_id: productInfo.vendorId || getText(selectors.vendorId) || '',
+                jsonLdData: jsonLdData // Return jsonLdData to process outside
             };
-        }, selectors, url);
+        }, selectors, url, strategy.domain, jsonLdMapping);
+
+        // Process categories and metadata outside page.evaluate() where class methods are available
+        const categories = strategy.getCategories(productData.jsonLdData);
+        const metadata = strategy.getMetadata(null, productData, url, url);
+
+        // Clean up and add processed data
+        delete productData.jsonLdData; // Remove temporary jsonLdData
+        productData.categories = categories;
+        productData.meta_url = metadata.metaUrl;
+        productData.product_id = metadata.productId;
+        productData.item_id = metadata.itemId;
+        productData.vendor_id = metadata.vendorItemId;
+
+        function isValidProductData(productData) {
+            return productData.name && productData.name.length > 0 && (productData.price && productData.price.length > 0 || productData.thumbnails && productData.thumbnails.length > 0);
+        }
+
+        const validProductData = isValidProductData(productData);
+
+        if (!validProductData) {
+            return {
+                success: false,
+                error: 'Invalid product data'
+            }
+        }
 
         return {
             success: true,

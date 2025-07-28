@@ -4,6 +4,7 @@ import UserPreferencesPlugin from 'puppeteer-extra-plugin-user-preferences';
 import UserAgent from 'user-agents';
 import logger from '../utils/logger.js';
 import config from '../../config/config.js';
+import ProxyManager from './ProxyManager.js';
 
 // Add stealth plugin to hide automation
 puppeteer.use(StealthPlugin());
@@ -21,12 +22,14 @@ puppeteer.use(UserPreferencesPlugin({
 
 class BrowserPoolManager {
     constructor() {
-        this.browsers = new Map(); // Map of browser instances by proxy
-        this.maxBrowsersPerProxy = 2;
-        this.maxTabsPerBrowser = 3;
+        this.browsers = new Map(); // Map of browser instances by browser ID
+        this.maxBrowsers = 2; // Small pool of browsers without fixed proxy
+        this.maxTabsPerBrowser = 10;
         this.browserTabs = new Map(); // Track tabs per browser
         this.isShuttingDown = false;
-        this.userAgentGenerator = new UserAgent({ deviceCategory: 'desktop', platform: 'Win32' });
+        this.userAgentGenerator = new UserAgent({ deviceCategory: 'desktop', vendor: 'Google Inc.' });
+        this.nextBrowserId = 0;
+        this.proxyManager = new ProxyManager();
     }
 
     /**
@@ -116,38 +119,8 @@ class BrowserPoolManager {
     }
 
     /**
-     * Get or create a browser instance for a proxy
-     * @param {Object} proxy - Proxy configuration
-     * @returns {Promise<Object>} Browser instance
-     */
-    async getBrowser(proxy) {
-        const proxyKey = proxy ? `${proxy.host}:${proxy.port}` : 'no-proxy';
-
-        if (this.browsers.has(proxyKey)) {
-            const browser = this.browsers.get(proxyKey);
-
-            // Check if browser is still connected
-            if (browser.isConnected()) {
-                return browser;
-            } else {
-                // Remove dead browser
-                this.browsers.delete(proxyKey);
-                this.browserTabs.delete(proxyKey);
-            }
-        }
-
-        // Create new browser
-        const browser = await this.createBrowser(proxy);
-        this.browsers.set(proxyKey, browser);
-        this.browserTabs.set(proxyKey, new Set());
-
-        logger.info(`Created new browser for proxy: ${proxyKey}`);
-        return browser;
-    }
-
-    /**
-     * Create a new browser instance
-     * @param {Object} proxy - Proxy configuration
+     * Create a new browser instance with optional proxy
+     * @param {Object} proxy - Proxy configuration (null for no proxy)
      * @returns {Promise<Object>} Browser instance
      */
     async createBrowser(proxy) {
@@ -164,9 +137,11 @@ class BrowserPoolManager {
             ignoreHTTPSErrors: true,
             defaultViewport: null, // Use actual viewport
             // Additional options for stealth
-            userDataDir: null // Don't persist user data
+            userDataDir: null, // Don't persist user data
+            protocolTimeout: 20000
         };
 
+        // Add proxy configuration if provided
         if (proxy) {
             try {
                 // Validate proxy configuration
@@ -190,18 +165,21 @@ class BrowserPoolManager {
                 // Add proxy configuration (without http:// prefix)
                 browserOptions.args.push(`--proxy-server=${proxyHost}:${port}`);
 
-                logger.info(`Setting up proxy: ${proxyHost}:${port}${proxy.username ? ` (user: ${proxy.username})` : ''}`);
+                logger.info(`Setting up browser with proxy: ${proxyHost}:${port}${proxy.username ? ` (user: ${proxy.username})` : ''}`);
 
             } catch (error) {
                 logger.error(`Proxy configuration error: ${error.message}`);
                 throw error;
             }
+        } else {
+            logger.info('Creating browser without proxy');
         }
 
         logger.debug('Browser options:', {
             headless: browserOptions.headless,
             argsCount: browserOptions.args.length,
-            userAgent: randomUserAgent
+            userAgent: randomUserAgent,
+            proxyHandling: proxy ? 'browser-level' : 'none'
         });
 
         const browser = await puppeteer.launch(browserOptions);
@@ -217,75 +195,93 @@ class BrowserPoolManager {
             const proxyKey = proxy ? `${proxy.host}:${proxy.port}` : 'no-proxy';
             this.browsers.delete(proxyKey);
             this.browserTabs.delete(proxyKey);
-            logger.warn(`Browser disconnected for proxy: ${proxyKey}`);
+            logger.warn(`Browser disconnected: ${proxyKey}`);
         });
 
-        // Enhanced proxy connection testing
+        // Test proxy connection if configured
         if (proxy) {
-            let testPage = null;
-            try {
-                testPage = await browser.newPage();
-
-                // Apply stealth and proxy configuration
-                await this.hideWebDriverProperties(testPage);
-                await this.configurePage(testPage, proxy);
-
-                logger.info(`Testing proxy connection: ${proxy.host}:${proxy.port} (${proxy.username})`);
-
-                // Test with a lightweight endpoint that shows proxy IP
-                const response = await testPage.goto('https://httpbin.org/ip', {
-                    waitUntil: 'domcontentloaded',
-                    timeout: 20000
-                });
-
-                if (response && response.ok()) {
-                    // Try to get the IP from response to verify proxy is working
-                    try {
-                        const content = await testPage.content();
-                        const ipMatch = content.match(/"origin":\s*"([^"]+)"/);
-                        const proxyIP = ipMatch ? ipMatch[1] : 'unknown';
-
-                        logger.info(`✅ Proxy connection successful: ${proxy.host}:${proxy.port}`);
-                        logger.info(`🌍 Proxy IP: ${proxyIP}`);
-                    } catch (parseError) {
-                        logger.info(`✅ Proxy connection successful: ${proxy.host}:${proxy.port} (IP not parsed)`);
-                    }
-                } else {
-                    const status = response ? response.status() : 'no response';
-                    logger.warn(`❌ Proxy test returned status ${status} for: ${proxy.host}:${proxy.port}`);
-
-                    if (response && response.status() === 407) {
-                        logger.error(`❌ Proxy authentication failed during test`);
-                        throw new Error(`Proxy authentication failed for ${proxy.host}:${proxy.port}`);
-                    }
-                }
-
-                await testPage.close();
-                testPage = null;
-
-            } catch (error) {
-                if (testPage) {
-                    try {
-                        await testPage.close();
-                    } catch (closeError) {
-                        logger.debug(`Error closing test page: ${closeError.message}`);
-                    }
-                }
-
-                logger.error(`❌ Proxy connection test failed for ${proxy.host}:${proxy.port}: ${error.message}`);
-
-                // If it's a 407 error, this is critical - proxy credentials are wrong
-                if (error.message.includes('407') || error.message.includes('Proxy authentication failed')) {
-                    logger.error(`❌ CRITICAL: Proxy authentication is invalid for ${proxy.id}`);
-                    throw error; // Throw error for 407 to prevent using invalid proxy
-                }
-
-                // For other errors, log but don't throw - let actual crawling handle it
-                logger.warn(`⚠️  Proxy test failed but will continue - error might be temporary`);
-            }
+            await this.testProxyConnection(browser, proxy);
         }
 
         return browser;
+    }
+
+    /**
+     * Test proxy connection
+     * @param {Object} browser - Browser instance
+     * @param {Object} proxy - Proxy configuration
+     */
+    async testProxyConnection(browser, proxy) {
+        let testPage = null;
+        try {
+            testPage = await browser.newPage();
+
+            // Apply stealth and proxy configuration
+            await this.hideWebDriverProperties(testPage);
+            await this.configurePage(testPage, proxy);
+
+            logger.info(`Testing proxy connection: ${proxy.host}:${proxy.port} (${proxy.username})`);
+
+            // Test with a lightweight endpoint that shows proxy IP
+            const response = await testPage.goto('https://httpbin.org/ip', {
+                waitUntil: 'domcontentloaded',
+                timeout: 20000
+            });
+
+            if (response && response.ok()) {
+                try {
+                    const content = await testPage.content();
+                    const ipMatch = content.match(/"origin":\s*"([^"]+)"/);
+                    const proxyIP = ipMatch ? ipMatch[1] : 'unknown';
+
+                    logger.info(`✅ Proxy connection successful: ${proxy.host}:${proxy.port}`);
+                    logger.info(`🌍 Proxy IP: ${proxyIP}`);
+
+                    // Record successful proxy test
+                    this.proxyManager.recordProxySuccess(proxy);
+                } catch (parseError) {
+                    logger.info(`✅ Proxy connection successful: ${proxy.host}:${proxy.port} (IP not parsed)`);
+                    this.proxyManager.recordProxySuccess(proxy);
+                }
+            } else {
+                const status = response ? response.status() : 'no response';
+                logger.warn(`❌ Proxy test returned status ${status} for: ${proxy.host}:${proxy.port}`);
+
+                if (response && response.status() === 407) {
+                    logger.error(`❌ Proxy authentication failed during test`);
+                    this.proxyManager.recordProxyFailure(proxy, 'Authentication failed during test');
+                    throw new Error(`Proxy authentication failed for ${proxy.host}:${proxy.port}`);
+                } else {
+                    this.proxyManager.recordProxyFailure(proxy, `Test returned status ${status}`);
+                }
+            }
+
+            await testPage.close();
+            testPage = null;
+
+        } catch (error) {
+            if (testPage) {
+                try {
+                    await testPage.close();
+                } catch (closeError) {
+                    logger.debug(`Error closing test page: ${closeError.message}`);
+                }
+            }
+
+            logger.error(`❌ Proxy connection test failed for ${proxy.host}:${proxy.port}: ${error.message}`);
+
+            // Record proxy failure
+            this.proxyManager.recordProxyFailure(proxy, error.message);
+
+            // For critical errors (authentication), throw to prevent using invalid proxy
+            if (error.message.includes('407') || error.message.includes('authentication')) {
+                logger.error(`❌ CRITICAL: Proxy authentication is invalid for ${proxy.id}`);
+                throw error;
+            }
+
+            // For other errors, log but don't throw - let actual crawling handle it
+            logger.warn(`⚠️  Proxy test failed but will continue - error might be temporary`);
+        }
     }
 
     /**
@@ -379,31 +375,173 @@ class BrowserPoolManager {
     }
 
     /**
-     * Get a new tab from browser pool
+     * Get available browser from pool (creates new if needed) with intelligent proxy handling  
+     * @param {Object} proxy - Proxy configuration for this session
+     * @returns {Promise<Object>} Browser instance with browser ID
+     */
+    async getBrowser(proxy) {
+        const proxyKey = proxy ? `${proxy.host}:${proxy.port}` : 'no-proxy';
+
+        // First, try to find existing browser with this proxy
+        if (this.browsers.has(proxyKey)) {
+            const browser = this.browsers.get(proxyKey);
+            console.log("has browser", this.browsers.has(proxyKey));
+
+            if (browser && browser.isConnected()) {
+                const tabCount = this.browserTabs.get(proxyKey)?.size || 0;
+                if (tabCount < this.maxTabsPerBrowser) {
+                    return { browser, browserId: proxyKey };
+                }
+            } else {
+                // Clean up dead browser
+                this.browsers.delete(proxyKey);
+                this.browserTabs.delete(proxyKey);
+            }
+        }
+
+        // If we can create more browsers, create new one with this proxy
+        if (this.browsers.size < this.maxBrowsers) {
+            const browser = await this.createBrowser(proxy);
+            this.browsers.set(proxyKey, browser);
+            this.browserTabs.set(proxyKey, new Set());
+
+            logger.info(`Created new browser with proxy: ${proxyKey} (total browsers: ${this.browsers.size})`);
+            return { browser, browserId: proxyKey };
+        }
+
+        // Find the least busy browser and replace it with new proxy
+        let leastBusyKey = null;
+        let minTabs = Infinity;
+
+        for (const [browserKey, browser] of this.browsers) {
+            if (browser.isConnected()) {
+                const tabCount = this.browserTabs.get(browserKey)?.size || 0;
+                if (tabCount < minTabs) {
+                    minTabs = tabCount;
+                    leastBusyKey = browserKey;
+                }
+            }
+        }
+
+        if (leastBusyKey && leastBusyKey !== proxyKey) {
+            // Close the least busy browser and create new one with required proxy
+            const oldBrowser = this.browsers.get(leastBusyKey);
+
+            // Close all tabs first
+            const tabs = this.browserTabs.get(leastBusyKey);
+            if (tabs) {
+                for (const page of tabs) {
+                    try {
+                        if (!page.isClosed()) {
+                            await page.close();
+                        }
+                    } catch (error) {
+                        logger.debug(`Error closing tab: ${error.message}`);
+                    }
+                }
+            }
+
+            // Close old browser
+            try {
+                if (oldBrowser && oldBrowser.isConnected()) {
+                    await oldBrowser.close();
+                }
+            } catch (error) {
+                logger.debug(`Error closing browser: ${error.message}`);
+            }
+
+            // Clean up old browser
+            this.browsers.delete(leastBusyKey);
+            this.browserTabs.delete(leastBusyKey);
+
+            // Create new browser with required proxy
+            const browser = await this.createBrowser(proxy);
+            this.browsers.set(proxyKey, browser);
+            this.browserTabs.set(proxyKey, new Set());
+
+            logger.info(`Replaced browser ${leastBusyKey} with ${proxyKey} for better proxy distribution`);
+            return { browser, browserId: proxyKey };
+        }
+
+        // If we reach here, return existing browser (fallback)
+        const fallbackKey = Array.from(this.browsers.keys())[0];
+        const fallbackBrowser = this.browsers.get(fallbackKey);
+
+        return { browser: fallbackBrowser, browserId: fallbackKey };
+    }
+
+    /**
+     * Handle Runtime.callFunctionOn timeout error by recreating browser
      * @param {Object} proxy - Proxy configuration
-     * @returns {Promise<Object>} Page instance
+     * @returns {Promise<Object>} New browser instance and ID
+     */
+    async handleRuntimeError(proxy) {
+        const proxyKey = proxy ? `${proxy.host}:${proxy.port}` : 'no-proxy';
+        logger.warn(`Handling Runtime.callFunctionOn timeout for browser with proxy ${proxyKey}`);
+
+        // Get the old browser
+        const oldBrowser = this.browsers.get(proxyKey);
+
+        // Close all tabs first
+        const tabs = this.browserTabs.get(proxyKey);
+        if (tabs) {
+            for (const page of tabs) {
+                try {
+                    if (!page.isClosed()) {
+                        await page.close();
+                    }
+                } catch (error) {
+                    logger.debug(`Error closing tab: ${error.message}`);
+                }
+            }
+        }
+
+        // Close and cleanup old browser
+        try {
+            if (oldBrowser && oldBrowser.isConnected()) {
+                await oldBrowser.close();
+            }
+        } catch (error) {
+            logger.debug(`Error closing browser: ${error.message}`);
+        }
+
+        // Remove from pool
+        this.browsers.delete(proxyKey);
+        this.browserTabs.delete(proxyKey);
+
+        // Create new browser with same proxy
+        const browser = await this.createBrowser(proxy);
+        this.browsers.set(proxyKey, browser);
+        this.browserTabs.set(proxyKey, new Set());
+
+        logger.info(`Recreated browser with proxy ${proxyKey} after Runtime.callFunctionOn timeout`);
+        return { browser, browserId: proxyKey };
+    }
+
+    /**
+     * Get a new tab with dynamic proxy support
+     * @param {Object} proxy - Proxy configuration for this specific tab
+     * @returns {Promise<Object>} Page instance with browser ID
      */
     async getTab(proxy) {
         try {
-            const browser = await this.getBrowser(proxy);
-            const proxyKey = proxy ? `${proxy.host}:${proxy.port}` : 'no-proxy';
-
+            const { browser, browserId } = await this.getBrowser(proxy);
             const page = await browser.newPage();
 
             // Add tab to tracking
-            if (!this.browserTabs.has(proxyKey)) {
-                this.browserTabs.set(proxyKey, new Set());
+            if (!this.browserTabs.has(browserId)) {
+                this.browserTabs.set(browserId, new Set());
             }
-            this.browserTabs.get(proxyKey).add(page);
+            this.browserTabs.get(browserId).add(page);
 
             // Hide webdriver properties
             await this.hideWebDriverProperties(page);
 
-            // Configure page with advanced stealth settings
+            // Configure page with dynamic proxy handling
             await this.configurePage(page, proxy);
 
-            logger.debug(`Created new tab for proxy: ${proxyKey}`);
-            return page;
+            logger.debug(`Created new tab in browser ${browserId} with dynamic proxy: ${proxy ? `${proxy.host}:${proxy.port}` : 'no-proxy'}`);
+            return { page, browserId };
         } catch (error) {
             logger.error('Failed to get tab:', error);
             throw error;
@@ -438,7 +576,7 @@ class BrowserPoolManager {
         const randomUserAgent = this.userAgentGenerator.random().toString();
         await page.setUserAgent(randomUserAgent);
 
-        // Set comprehensive proxy authentication
+        // Set comprehensive proxy authentication (proxy is already set at browser level)
         if (proxy && proxy.username && proxy.password) {
             try {
                 // Method 1: Native Puppeteer authentication (for HTTP authentication)
@@ -446,9 +584,9 @@ class BrowserPoolManager {
                     username: proxy.username,
                     password: proxy.password
                 });
-                logger.debug(`Native proxy authentication set for: ${proxy.host}:${proxy.port}`);
+                logger.debug(`Proxy authentication set for: ${proxy.host}:${proxy.port}`);
             } catch (error) {
-                logger.warn(`Failed to set native proxy authentication: ${error.message}`);
+                logger.warn(`Failed to set proxy authentication: ${error.message}`);
             }
         }
 
@@ -475,53 +613,108 @@ class BrowserPoolManager {
             'sec-ch-ua-platform': '"Windows"'
         });
 
+        // Enable request interception for monitoring and realistic behavior
         await page.setRequestInterception(true);
 
-        // Advanced request interception with proxy authentication and realistic behavior
-        page.on('request', req => {
-            const headers = req.headers();
+        // Store proxy reference for monitoring
+        page._assignedProxy = proxy;
 
-            // Remove HTTP/2 pseudo headers
-            delete headers[':method'];
-            delete headers[':scheme'];
-            delete headers[':authority'];
-            delete headers[':path'];
+        // Request interception for monitoring and realistic timing
+        page.on('request', (req) => {
+            try {
+                const headers = { ...req.headers() };
 
-            // Add realistic timing delays for different resource types
-            const resourceType = req.resourceType();
-            if (resourceType === 'document') {
-                // Slight delay for main documents
-                setTimeout(() => {
-                    req.continue({ headers });
-                }, Math.random() * 100);
-            } else {
-                // Immediate continue for other resources
-                req.continue({ headers });
+                // Remove HTTP/2 pseudo headers
+                delete headers[':method'];
+                delete headers[':scheme'];
+                delete headers[':authority'];
+                delete headers[':path'];
+
+                // Add realistic timing delays for different resource types
+                const resourceType = req.resourceType();
+                const delay = resourceType === 'document' ? Math.random() * 100 : 0;
+
+                const continueRequest = () => {
+                    try {
+                        req.continue({ headers });
+                    } catch (continueError) {
+                        logger.debug(`Request already handled: ${continueError.message}`);
+                    }
+                };
+
+                if (delay > 0) {
+                    setTimeout(continueRequest, delay);
+                } else {
+                    continueRequest();
+                }
+
+                // Log proxy usage for monitoring main documents
+                if (proxy && resourceType === 'document') {
+                    logger.debug(`Request through proxy: ${proxy.host}:${proxy.port} for ${req.url()}`);
+                }
+
+            } catch (error) {
+                logger.error('Request interception error:', error);
+                try {
+                    req.continue();
+                } catch (continueError) {
+                    logger.debug(`Failed to continue request after error: ${continueError.message}`);
+                }
             }
         });
 
-        // Enhanced response handling for proxy errors
+        // Enhanced response handling for proxy monitoring
         page.on('response', response => {
             const status = response.status();
             const url = response.url();
+            const resourceType = response.request().resourceType();
 
-            if (status === 407) {
-                logger.error(`Proxy authentication failed (407) for: ${url}`);
-                logger.error(`Check proxy credentials for: ${proxy ? `${proxy.host}:${proxy.port} (${proxy.username})` : 'no-proxy'}`);
+            // Monitor proxy performance for main documents
+            if (proxy && resourceType === 'document') {
+                if (status >= 200 && status < 400) {
+                    // Success - proxy is working well
+                    this.proxyManager.recordProxySuccess(proxy);
+                } else if (status === 407) {
+                    // Proxy authentication failed
+                    logger.error(`Proxy authentication failed (407) for: ${url}`);
+                    this.proxyManager.recordProxyFailure(proxy, `Authentication failed (407)`);
+                } else if (status === 502 || status === 503) {
+                    // Proxy server error
+                    logger.error(`Proxy server error (${status}) for: ${url}`);
+                    this.proxyManager.recordProxyFailure(proxy, `Server error (${status})`);
+                } else if (status === 429) {
+                    // Rate limited
+                    logger.warn(`Rate limited (429) for: ${url}`);
+                    this.proxyManager.recordProxyFailure(proxy, `Rate limited (429)`);
+                }
+            }
 
-                // Mark proxy as failed if authentication repeatedly fails
-                if (proxy) {
-                    logger.warn(`Proxy ${proxy.id} may have invalid credentials`);
+            // Log errors for debugging
+            if (status >= 400 && resourceType === 'document') {
+                logger.debug(`HTTP ${status} for document: ${url}`);
+            }
+        });
+
+        // Monitor page errors that might be proxy-related
+        page.on('pageerror', error => {
+            logger.debug(`Page error: ${error.message}`);
+            if (proxy && (error.message.includes('net::') || error.message.includes('ERR_'))) {
+                this.proxyManager.recordProxyFailure(proxy, `Page error: ${error.message}`);
+            }
+        });
+
+        // Monitor request failures
+        page.on('requestfailed', request => {
+            const failure = request.failure();
+            if (failure && proxy) {
+                logger.debug(`Request failed: ${failure.errorText} for ${request.url()}`);
+
+                // Record proxy failure for network-related errors
+                if (failure.errorText.includes('net::') ||
+                    failure.errorText.includes('ERR_PROXY') ||
+                    failure.errorText.includes('ERR_TUNNEL')) {
+                    this.proxyManager.recordProxyFailure(proxy, `Request failed: ${failure.errorText}`);
                 }
-            } else if (status === 502 || status === 503) {
-                logger.error(`Proxy server error (${status}) for: ${url}`);
-                if (proxy) {
-                    logger.warn(`Proxy ${proxy.id} may be down or overloaded`);
-                }
-            } else if (status === 429) {
-                logger.warn(`Rate limited (429) for: ${url}`);
-            } else if (status >= 400) {
-                logger.debug(`HTTP ${status} for: ${url}`);
             }
         });
 
@@ -587,21 +780,24 @@ class BrowserPoolManager {
             }
         });
 
-        logger.debug(`Page configured with viewport: ${viewport.width}x${viewport.height}, UA: ${randomUserAgent.substring(0, 50)}...`);
+        logger.debug(`Page configured with viewport: ${viewport.width}x${viewport.height}, UA: ${randomUserAgent.substring(0, 50)}..., Proxy: ${proxy ? `${proxy.host}:${proxy.port}` : 'none'}`);
     }
 
     /**
      * Release a tab back to the pool
      * @param {Object} page - Page instance to release
-     * @param {Object} proxy - Proxy configuration
+     * @param {string} browserId - Browser ID
      */
-    async releaseTab(page, proxy) {
+    async releaseTab(page, browserId) {
         try {
-            const proxyKey = proxy ? `${proxy.host}:${proxy.port}` : 'no-proxy';
-
             // Remove from tracking
-            if (this.browserTabs.has(proxyKey)) {
-                this.browserTabs.get(proxyKey).delete(page);
+            if (this.browserTabs.has(browserId)) {
+                this.browserTabs.get(browserId).delete(page);
+            }
+
+            // Clean up proxy references
+            if (page._assignedProxy) {
+                delete page._assignedProxy;
             }
 
             // Close the tab
@@ -609,7 +805,7 @@ class BrowserPoolManager {
                 await page.close();
             }
 
-            logger.debug(`Released tab for proxy: ${proxyKey}`);
+            logger.debug(`Released tab from browser ${browserId}`);
         } catch (error) {
             logger.error('Failed to release tab:', error);
         }
@@ -622,14 +818,18 @@ class BrowserPoolManager {
     getStats() {
         const stats = {
             totalBrowsers: this.browsers.size,
+            maxBrowsers: this.maxBrowsers,
+            proxyHandling: 'intelligent-browser-level',
             browsers: {}
         };
 
-        for (const [proxyKey, browser] of this.browsers) {
-            const tabCount = this.browserTabs.get(proxyKey)?.size || 0;
-            stats.browsers[proxyKey] = {
+        for (const [browserId, browser] of this.browsers) {
+            const tabCount = this.browserTabs.get(browserId)?.size || 0;
+            stats.browsers[browserId] = {
                 connected: browser.isConnected(),
-                tabCount: tabCount
+                tabCount: tabCount,
+                maxTabs: this.maxTabsPerBrowser,
+                proxy: browserId !== 'no-proxy' ? browserId : 'none'
             };
         }
 
@@ -642,17 +842,17 @@ class BrowserPoolManager {
     async cleanupIdleBrowsers() {
         if (this.isShuttingDown) return;
 
-        for (const [proxyKey, browser] of this.browsers) {
-            const tabCount = this.browserTabs.get(proxyKey)?.size || 0;
+        for (const [browserId, browser] of this.browsers) {
+            const tabCount = this.browserTabs.get(browserId)?.size || 0;
 
             if (tabCount === 0) {
                 try {
                     await browser.close();
-                    this.browsers.delete(proxyKey);
-                    this.browserTabs.delete(proxyKey);
-                    logger.info(`Closed idle browser for proxy: ${proxyKey}`);
+                    this.browsers.delete(browserId);
+                    this.browserTabs.delete(browserId);
+                    logger.info(`Closed idle browser: ${browserId}`);
                 } catch (error) {
-                    logger.error(`Failed to close idle browser for ${proxyKey}:`, error);
+                    logger.error(`Failed to close idle browser ${browserId}:`, error);
                 }
             }
         }
@@ -666,26 +866,26 @@ class BrowserPoolManager {
         logger.info('Shutting down browser pool...');
 
         // Close all tabs first
-        for (const [proxyKey, tabs] of this.browserTabs) {
+        for (const [browserId, tabs] of this.browserTabs) {
             for (const page of tabs) {
                 try {
                     if (!page.isClosed()) {
                         await page.close();
                     }
                 } catch (error) {
-                    logger.error(`Failed to close tab for ${proxyKey}:`, error);
+                    logger.error(`Failed to close tab in browser ${browserId}:`, error);
                 }
             }
         }
 
         // Close all browsers
-        for (const [proxyKey, browser] of this.browsers) {
+        for (const [browserId, browser] of this.browsers) {
             try {
                 if (browser.isConnected()) {
                     await browser.close();
                 }
             } catch (error) {
-                logger.error(`Failed to close browser for ${proxyKey}:`, error);
+                logger.error(`Failed to close browser ${browserId}:`, error);
             }
         }
 
@@ -705,7 +905,9 @@ class BrowserPoolManager {
         return {
             healthy: healthyBrowsers > 0 || stats.totalBrowsers === 0,
             totalBrowsers: stats.totalBrowsers,
+            maxBrowsers: stats.maxBrowsers,
             healthyBrowsers: healthyBrowsers,
+            proxyHandling: stats.proxyHandling,
             stats: stats
         };
     }
@@ -713,12 +915,5 @@ class BrowserPoolManager {
 
 // Create singleton instance
 const browserPoolManager = new BrowserPoolManager();
-
-// // Start cleanup interval
-// setInterval(() => {
-//     browserPoolManager.cleanupIdleBrowsers().catch(error => {
-//         logger.error('Browser cleanup failed:', error);
-//     });
-// }, 60000); // Clean every minute
 
 export default browserPoolManager; 
