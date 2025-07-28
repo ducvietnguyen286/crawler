@@ -55,63 +55,48 @@ class CrawlerService {
             logObject.addStep('strategy_selected', { strategy: strategy.domain });
 
             // Perform crawling (strategy handles HTTP retry internally)
-            // const result = await strategy.crawl(url, logObject);
+            const result = await strategy.crawl(url, logObject);
 
-            // if (result.success) {
-            //     // Success
-            //     await this.redisService.setJobStatus(requestId, 'completed', { data: result.data });
-            //     await this.redisService.storeResult(requestId, result.data);
+            if (result.success) {
+                // Success
+                await this.redisService.setJobStatus(requestId, 'completed', { data: result.data });
+                await this.redisService.storeResult(requestId, result.data);
 
-            //     logObject.complete('success', result.data);
-            //     this.loggingService.sendLogAsync(logObject);
+                logObject.complete('success', result.data);
+                this.loggingService.sendLogAsync(logObject);
 
-            //     return {
-            //         success: true,
-            //         data: result.data,
-            //         status: 'completed'
-            //     };
-            // } else {
-            // logObject.error({ error: result.error });
-            // this.loggingService.sendLogAsync(logObject);
+                return {
+                    success: true,
+                    data: result.data,
+                    status: 'completed'
+                };
+            } else {
+                // Mark proxy as failed if it was a proxy issue
+                // this.proxyManager.markProxyAsFailed(proxy.id);
 
-            // return {
-            //     success: false,
-            //     status: 'error',
-            //     error: 'Crawling failed'
-            // };
+                // Crawling failed - add to queue for potential worker processing
+                logObject.addStep('crawl_failed', { error: result.error });
 
-            // Mark proxy as failed if it was a proxy issue
-            // this.proxyManager.markProxyAsFailed(proxy.id);
+                const queueJob = {
+                    request_id: requestId,
+                    url: url,
+                    home_url: strategy.getHomeUrl(),
+                    retries: 0, // Worker will handle separately
+                    timestamp: new Date()
+                };
 
-            const result = {
-                success: false,
-                status: 'queued',
-                error: 'Crawling failed'
+                this.redisService.addJobToQueue(queueJob);
+                await this.redisService.setJobStatus(requestId, 'queued');
+
+                logObject.complete('queued', { error: result.error });
+                this.loggingService.sendLogAsync(logObject);
+
+                return {
+                    success: false,
+                    status: 'queued',
+                    error: result.error
+                };
             }
-
-            // Crawling failed - add to queue for potential worker processing
-            logObject.addStep('crawl_failed', { error: result.error });
-
-            const queueJob = {
-                request_id: requestId,
-                url: url,
-                home_url: strategy.getHomeUrl(),
-                retries: 0, // Worker will handle separately
-                timestamp: new Date()
-            };
-
-            this.redisService.addJobToQueue(queueJob);
-            await this.redisService.setJobStatus(requestId, 'queued');
-
-            logObject.complete('queued', { error: result.error });
-            this.loggingService.sendLogAsync(logObject);
-
-            return {
-                success: false,
-                status: 'queued',
-                error: result.error
-            };
-            // }
 
         } catch (error) {
             logger.error('Crawling failed:', error);
