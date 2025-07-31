@@ -395,6 +395,7 @@ class BaseCrawlerStrategy {
             }
 
             // Only use browser crawl (no HTTP fallback)
+            // Lệnh gọi hàm crawlWithBrowser (nơi externalProxyIp được lấy và trả về)
             const browserResult = await this.crawlWithBrowser(processUrl, proxy, logObject);
 
             if (browserResult.success) {
@@ -402,20 +403,24 @@ class BaseCrawlerStrategy {
                 return {
                     success: true,
                     data: browserResult.data,
-                    method: 'browser'
+                    method: 'browser',
+                    // ĐẢM BẢO externalProxyIp TỪ browserResult ĐƯỢC TRUYỀN LÊN ĐÂY
+                    externalProxyIp: browserResult.externalProxyIp // <-- ĐIỀU CHỈNH CHỦ YẾU TẠI ĐÂY
+                };
+            } else {
+                // Browser failed - return failure
+                logObject.addStep('browser_crawl_failed', {
+                    browserError: browserResult.error
+                });
+
+                return {
+                    success: false,
+                    error: `Browser crawl failed: ${browserResult.error}`,
+                    method: 'browser_failed',
+                    // ĐẢM BẢO externalProxyIp TỪ browserResult ĐƯỢC TRUYỀN LÊN ĐÂY KỂ CẢ KHI THẤT BẠI
+                    externalProxyIp: browserResult.externalProxyIp // <-- ĐIỀU CHỈNH CHỦ YẾU TẠI ĐÂY
                 };
             }
-
-            // Browser failed - return failure
-            logObject.addStep('browser_crawl_failed', {
-                browserError: browserResult.error
-            });
-
-            return {
-                success: false,
-                error: `Browser crawl failed: ${browserResult.error}`,
-                method: 'browser_failed'
-            };
 
         } catch (error) {
             logger.error('Browser crawling failed:', error);
@@ -424,7 +429,8 @@ class BaseCrawlerStrategy {
             return {
                 success: false,
                 error: error.message,
-                method: 'browser_error'
+                method: 'browser_error',
+                externalProxyIp: 'unknown' // <-- Nếu lỗi xảy ra ở đây (trước khi gọi crawlWithBrowser), thì IP là unknown
             };
         }
     }
@@ -543,15 +549,50 @@ class BaseCrawlerStrategy {
     async crawlWithBrowser(url, proxy, logObject) {
         let page;
         let browserId;
-
+        let externalProxyIp = 'unknown'; // Khai báo và khởi tạo mặc định
         try {
             logObject.addStep('browser_tab_request', { proxy: proxy?.id });
+            // Configure page with dynamic proxy handling
+            // NOTE: configurePage is a method of browserPoolManager, but called on 'page'
+            // and setup in BrowserPoolManager.js itself.
+            // So this line should actually be handled by browserPoolManager.getTab where page is configured.
+            // For now, let's assume it's implicitly done or we need to call it here.
+            // If it's done by getTab, we don't need this line here.
 
             // Get a tab from the browser pool
             const tabResult = await browserPoolManager.getTab(proxy);
             page = tabResult.page;
             browserId = tabResult.browserId;
-
+            // --- THÊM ĐOẠN CODE NÀY VÀO ĐÂY (VỊ TRÍ MỚI) ---
+            try {
+                // Đi đến một trang kiểm tra IP. Đặt timeout ngắn hơn cho việc này.
+                logger.info(`DEBUG_IP: Attempting to get external IP via api.ipify.org`);
+                const ipResponse = await page.goto('https://api.ipify.org?format=json', { waitUntil: 'networkidle0', timeout: 20000 }); // Đổi timeout thành 5000ms
+                if (ipResponse) {
+                    // Kiểm tra trạng thái phản hồi
+                    logger.info(`DEBUG_IP: api.ipify.org response status: ${ipResponse.status()}`);
+                    if (ipResponse.ok()) {
+                        const ipText = await ipResponse.text(); 
+                        try {
+                            const ipData = JSON.parse(ipText); // Cố gắng parse JSON
+                            externalProxyIp = ipData.ip; // <--- GÁN GIÁ TRỊ VÀO BIẾN ĐÃ KHAI BÁO
+                            logObject.addStep('proxy_external_ip_check', { ip: externalProxyIp });
+                            logger.info(`DEBUG_IP: Successfully obtained external IP: ${externalProxyIp}`);
+                        } catch (parseError) {
+                            logger.warn(`DEBUG_IP: Failed to parse ipify.org response: ${parseError.message}, Raw: ${ipText}`);
+                        }
+                    } else {
+                        logObject.warn(`DEBUG_IP: api.ipify.org returned non-OK status: ${ipResponse.status()}`);
+                    }
+                } else {
+                    logObject.warn(`DEBUG_IP: api.ipify.org returned no response.`);
+                }
+            } catch (ipError) {
+                // Log lỗi khi không thể lấy IP, nhưng không dừng quá trình crawl chính
+                logger.error(`DEBUG_IP: Critical error getting external proxy IP: ${ipError.message}, stack: ${ipError.stack}`);
+                // externalProxyIp vẫn là 'unknown' như mặc định
+            }
+            // --- KẾT THÚC ĐOẠN CODE BỔ SUNG ---
             // Set appropriate user agent based on isMobile flag
             let userAgentString = this.userAgent.toString();
 
@@ -588,7 +629,8 @@ class BaseCrawlerStrategy {
                 return {
                     success: true,
                     data: productData,
-                    method: 'behavior'
+                    method: 'behavior',
+                    externalProxyIp: externalProxyIp
                 };
             } else {
                 logObject.addStep('behavior_execution_failed', {
@@ -606,13 +648,15 @@ class BaseCrawlerStrategy {
                     return {
                         success: false,
                         error: 'Invalid product data',
+                        externalProxyIp: externalProxyIp
                     };
                 }
 
                 return {
                     success: true,
                     data: productData,
-                    method: 'fallback'
+                    method: 'fallback',
+                    externalProxyIp: externalProxyIp
                 };
             }
 
@@ -625,7 +669,8 @@ class BaseCrawlerStrategy {
 
             return {
                 success: false,
-                error: error.message
+                error: error.message,
+                externalProxyIp: externalProxyIp
             };
         } finally {
             // Release the tab back to the pool
@@ -788,4 +833,4 @@ class BaseCrawlerStrategy {
     }
 }
 
-export default BaseCrawlerStrategy; 
+export default BaseCrawlerStrategy;

@@ -15,7 +15,8 @@ class RedisService {
     async connect() {
         try {
             this.client = redis.createClient({
-                url: config.redis.url
+                url: config.redis.url,
+                database: 0
             });
 
             this.client.on('error', (err) => {
@@ -35,6 +36,25 @@ class RedisService {
 
             await this.client.connect();
             logger.info('Redis connection established');
+            // --- BỔ SUNG CÁC DÒNG LOG NÀY ---
+        try {
+            const infoServer = await this.client.info('server'); // Lấy thông tin server
+            const redisServerIdMatch = infoServer.match(/run_id:([a-zA-Z0-9]+)/);
+            const redisServerId = redisServerIdMatch ? redisServerIdMatch[1] : 'unknown';
+            logger.info(`DEBUG: Redis Server RUN ID (from Node.js): ${redisServerId}`);
+        } catch (infoError) {
+            logger.error(`DEBUG: Failed to get Redis Server Info (from Node.js): ${infoError.message}`);
+        }
+        // --- KẾT THÚC BỔ SUNG ---
+            // --- BỔ SUNG CÁC DÒNG LOG NÀY ---
+            logger.info(`DEBUG: Redis Client connected to URL: ${this.client.options.url}`);
+            if (this.client.options.socket) {
+                logger.info(`DEBUG: Redis Client connected to Host: ${this.client.options.socket.host}, Port: ${this.client.options.socket.port}`);
+            } else if (this.client.options.legacyMode === true) {
+                logger.info(`DEBUG: Redis Client is in legacy mode. URL: ${config.redis.url}`);
+            }
+            logger.info(`DEBUG: Redis Client using Database: ${this.client.options.database}`);
+            // --- KẾT THÚC BỔ SUNG ---
         } catch (error) {
             logger.error('Failed to connect to Redis:', error);
             throw error;
@@ -329,6 +349,22 @@ class RedisService {
         } catch (error) {
             logger.error('Redis health check failed:', error);
             return false;
+        }
+    }
+
+    /**
+     * Log proxy performance (working or banned) to a dedicated Redis list.
+     * @param {Object} data - Object containing proxy info, status, domain, and timestamp.
+     */
+    async logProxyPerformance(data) {
+        try {
+            const listKey = `${this.prefix}:proxy_timelife_log`;
+            const serializedData = JSON.stringify(data);
+            await this.client.rPush(listKey, serializedData);
+            logger.info(`Redis RPUSH to timelife_log: ${listKey}`);
+        } catch (error) {
+            logger.error(`Redis RPUSH to timelife_log error:`, error);
+            // Optionally, you might want to re-throw or handle differently if logging is critical
         }
     }
 }

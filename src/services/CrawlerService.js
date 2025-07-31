@@ -146,6 +146,9 @@ class CrawlerService {
         const { request_id, url, home_url } = job;
         const logObject = new LogObject(request_id, url);
 
+        // KHAI BÁO externalProxyIp Ở ĐÂY, ĐỂ NÓ CÓ PHẠM VI TRÊN TOÀN BỘ HÀM
+        let externalProxyIp = 'unknown'; // Đảm bảo dòng này CÓ MẶT ở đây
+
         try {
             logObject.addStep('queued_job_started', { requestId: request_id, url, home_url });
 
@@ -182,10 +185,30 @@ class CrawlerService {
             try {
                 // Perform browser-only crawling with selected proxy
                 const result = await strategy.crawlWithBrowserOnly(url, proxy, logObject);
+                logger.info(`DEBUG_CRWSRVC: Result from crawlWithBrowserOnly for ${request_id}: success=${result.success}, externalProxyIp=${result.externalProxyIp}`);
+                // --- ĐIỀU CHỈNH CHỦ YẾU TẠI ĐÂY ---
+                // GÁN GIÁ TRỊ externalProxyIp TỪ KẾT QUẢ CỦA crawlWithBrowserOnly
+                externalProxyIp = result.externalProxyIp || 'unknown'; 
+                // --- KẾT THÚC ĐIỀU CHỈNH ---
 
                 if (result.success) {
                     // Record proxy success
                     this.proxyManager.recordProxySuccess(proxy);
+
+                    const entryData = {
+                        status: "working",
+                        requestId: request_id,
+                        url: url,
+                        domain: strategy.domain,
+                        proxyId: proxy.id,
+                        proxyHost: proxy.host,
+                        proxyPort: proxy.port,
+                        externalProxyIp: externalProxyIp, // Dòng này giờ sẽ dùng giá trị đúng
+                        timestamp: new Date().toISOString(),
+                        productDataSummary: result.data ? { name: result.data.name, price: result.data.price } : null
+                    };
+                    logger.info(`DEBUG_CRWSRVC: Preparing WORKING entry for ${request_id}. IP at this point: ${externalProxyIp}`);
+                    await this.redisService.logProxyPerformance(entryData);
 
                     // Success
                     await this.redisService.setJobStatus(request_id, 'completed', { data: result.data });
@@ -201,6 +224,21 @@ class CrawlerService {
                 } else {
                     // Record proxy failure
                     this.proxyManager.recordProxyFailure(proxy, result.error);
+
+                    const entryData = {
+                        status: "banned",
+                        requestId: request_id,
+                        url: url,
+                        domain: strategy.domain,
+                        proxyId: proxy.id,
+                        proxyHost: proxy.host,
+                        proxyPort: proxy.port,
+                        externalProxyIp: externalProxyIp, // Dòng này giờ sẽ dùng giá trị đúng
+                        timestamp: new Date().toISOString(),
+                        error: result.error
+                    };
+                    logger.info(`DEBUG_CRWSRVC: Preparing BANNED entry for ${request_id}. IP at this point: ${externalProxyIp}`);
+                    await this.redisService.logProxyPerformance(entryData);
 
                     // Browser crawl failed - mark as failed
                     await this.redisService.setJobStatus(request_id, 'failed', { error: result.error });
@@ -222,7 +260,22 @@ class CrawlerService {
                 }
 
                 // For other errors, record proxy failure and return error result
-                this.proxyManager.recordProxyFailure(proxy, error.message);
+                this.proxyManager.recordProxyFailure(proxy, error.message); // proxy object is available here
+
+                const entryData = {
+                    status: "banned", // Cũng coi là banned nếu có lỗi khác
+                    requestId: request_id,
+                    url: url,
+                    domain: strategy.domain,
+                    proxyId: proxy.id,
+                    proxyHost: proxy.host,
+                    proxyPort: proxy.port,
+                    externalProxyIp: externalProxyIp, // Dòng này giờ sẽ dùng giá trị đúng (hoặc 'unknown' nếu không lấy được)
+                    timestamp: new Date().toISOString(),
+                    error: error.message
+                };
+                logger.info(`DEBUG_CRWSRVC: Preparing BANNED entry (catch block) for ${request_id}. IP at this point: ${externalProxyIp}`);
+                await this.redisService.logProxyPerformance(entryData);
 
                 // Mark as failed
                 await this.redisService.setJobStatus(request_id, 'failed', { error: error.message });
@@ -236,7 +289,7 @@ class CrawlerService {
                 };
             }
 
-        } catch (error) {
+        } catch (error) { // KHỐI CATCH CẤP CAO NHẤT CỦA processQueuedJobWithBrowser
             // If it's Runtime.callFunctionOn error, let it propagate up
             if (error.message.includes('Runtime.callFunctionOn timed out')) {
                 throw error;
@@ -247,7 +300,24 @@ class CrawlerService {
             // If we have a selected proxy, record the failure
             if (error.proxy) {
                 this.proxyManager.recordProxyFailure(error.proxy, error.message);
+            } else if (proxy) {
+                this.proxyManager.recordProxyFailure(proxy, error.message);
             }
+            const domainName = strategy ? strategy.domain : 'unknown_domain';
+            const entryData = {
+                status: "banned",
+                requestId: request_id,
+                url: url,
+                domain: domainName , // Đảm bảo 'strategy' được định nghĩa ở đây, nếu không sẽ gây lỗi
+                proxyId: proxy ? proxy.id : 'unknown',
+                proxyHost: proxy ? proxy.host : 'unknown',
+                proxyPort: proxy ? proxy.port : 'unknown',
+                externalProxyIp: externalProxyIp, // Dòng này giờ sẽ dùng giá trị đúng (hoặc 'unknown')
+                timestamp: new Date().toISOString(),
+                error: error.message
+            };
+            logger.info(`DEBUG_CRWSRVC: Preparing BANNED entry (top-level catch) for ${request_id}. IP at this point: ${externalProxyIp}`);
+            await this.redisService.logProxyPerformance(entryData);
 
             // Mark as failed
             await this.redisService.setJobStatus(request_id, 'failed', { error: error.message });
