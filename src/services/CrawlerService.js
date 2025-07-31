@@ -185,7 +185,6 @@ class CrawlerService {
             try {
                 // Perform browser-only crawling with selected proxy
                 const result = await strategy.crawlWithBrowserOnly(url, proxy, logObject);
-                logger.info(`DEBUG_CRWSRVC: Result from crawlWithBrowserOnly for ${request_id}: success=${result.success}, externalProxyIp=${result.externalProxyIp}`);
                 // --- ĐIỀU CHỈNH CHỦ YẾU TẠI ĐÂY ---
                 // GÁN GIÁ TRỊ externalProxyIp TỪ KẾT QUẢ CỦA crawlWithBrowserOnly
                 externalProxyIp = result.externalProxyIp || 'unknown'; 
@@ -207,7 +206,6 @@ class CrawlerService {
                         timestamp: new Date().toISOString(),
                         productDataSummary: result.data ? { name: result.data.name, price: result.data.price } : null
                     };
-                    logger.info(`DEBUG_CRWSRVC: Preparing WORKING entry for ${request_id}. IP at this point: ${externalProxyIp}`);
                     await this.redisService.logProxyPerformance(entryData);
 
                     // Success
@@ -237,7 +235,6 @@ class CrawlerService {
                         timestamp: new Date().toISOString(),
                         error: result.error
                     };
-                    logger.info(`DEBUG_CRWSRVC: Preparing BANNED entry for ${request_id}. IP at this point: ${externalProxyIp}`);
                     await this.redisService.logProxyPerformance(entryData);
 
                     // Browser crawl failed - mark as failed
@@ -274,7 +271,6 @@ class CrawlerService {
                     timestamp: new Date().toISOString(),
                     error: error.message
                 };
-                logger.info(`DEBUG_CRWSRVC: Preparing BANNED entry (catch block) for ${request_id}. IP at this point: ${externalProxyIp}`);
                 await this.redisService.logProxyPerformance(entryData);
 
                 // Mark as failed
@@ -316,7 +312,6 @@ class CrawlerService {
                 timestamp: new Date().toISOString(),
                 error: error.message
             };
-            logger.info(`DEBUG_CRWSRVC: Preparing BANNED entry (top-level catch) for ${request_id}. IP at this point: ${externalProxyIp}`);
             await this.redisService.logProxyPerformance(entryData);
 
             // Mark as failed

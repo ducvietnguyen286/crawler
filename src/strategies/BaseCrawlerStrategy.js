@@ -566,18 +566,14 @@ class BaseCrawlerStrategy {
             // --- THÊM ĐOẠN CODE NÀY VÀO ĐÂY (VỊ TRÍ MỚI) ---
             try {
                 // Đi đến một trang kiểm tra IP. Đặt timeout ngắn hơn cho việc này.
-                logger.info(`DEBUG_IP: Attempting to get external IP via api.ipify.org`);
                 const ipResponse = await page.goto('https://api.ipify.org?format=json', { waitUntil: 'networkidle0', timeout: 20000 }); // Đổi timeout thành 5000ms
                 if (ipResponse) {
-                    // Kiểm tra trạng thái phản hồi
-                    logger.info(`DEBUG_IP: api.ipify.org response status: ${ipResponse.status()}`);
                     if (ipResponse.ok()) {
                         const ipText = await ipResponse.text(); 
                         try {
                             const ipData = JSON.parse(ipText); // Cố gắng parse JSON
                             externalProxyIp = ipData.ip; // <--- GÁN GIÁ TRỊ VÀO BIẾN ĐÃ KHAI BÁO
                             logObject.addStep('proxy_external_ip_check', { ip: externalProxyIp });
-                            logger.info(`DEBUG_IP: Successfully obtained external IP: ${externalProxyIp}`);
                         } catch (parseError) {
                             logger.warn(`DEBUG_IP: Failed to parse ipify.org response: ${parseError.message}, Raw: ${ipText}`);
                         }
