@@ -61,6 +61,53 @@ winston.addColors({
 });
 
 // Helper methods
+/**
+ * Ghi log chuẩn hóa cho toàn bộ hệ thống
+ * @param {Object} params
+ * @param {'info'|'error'|'warn'|'debug'} params.level
+ * @param {string} params.message
+ * @param {string} params.service
+ * @param {string} params.processId
+ * @param {string} [params.action]
+ * @param {Object} [params.details]
+ * @param {Object} [params.error]
+ * @param {string} [params.jobType]
+ * @param {string} [params.userId]
+ * @param {string} [params.parentProcessId]
+ */
+logger.logEvent = function({
+    level = 'info',
+    message = '',
+    service = 'toktak-crawler-cjs',
+    processId = null,
+    action = null,
+    details = null,
+    error = null,
+    jobType = null,
+    userId = null,
+    parentProcessId = null
+}) {
+    const logObj = {
+        timestamp: new Date().toISOString(),
+        level,
+        service,
+        processId,
+        action,
+        message,
+        details,
+        error,
+        jobType,
+        userId,
+        parentProcessId
+    };
+    // Xóa các trường null để log gọn hơn
+    Object.keys(logObj).forEach(key => {
+        if (logObj[key] === null) delete logObj[key];
+    });
+    this.log(level, logObj);
+};
+
+// Các hàm helper cũ vẫn giữ lại nếu cần
 logger.logWithContext = function (level, message, context = {}) {
     this.log(level, message, context);
 };
