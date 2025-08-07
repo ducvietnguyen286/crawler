@@ -5,7 +5,8 @@ import LoggingService from './LoggingService.js';
 import LogObject from '../utils/LogObject.js';
 import browserPoolManager from './BrowserPoolManager.js';
 import config from '../../config/config.js';
-import logger from '../utils/logger.js';
+import logger from '../utils/loggerCJS.cjs';
+import { v4 as uuidv4 } from 'uuid';
 
 class CrawlerService {
     constructor() {
@@ -37,13 +38,22 @@ class CrawlerService {
      * @returns {Promise<Object>} Crawling result
      */
     async crawl(requestId, url) {
-        const logObject = new LogObject(requestId, url);
+        // Sinh processId nếu chưa có (ưu tiên dùng requestId nếu là UUID, nếu không thì sinh mới)
+        const processId = requestId && requestId.length >= 32 ? requestId : uuidv4();
+        const logObject = new LogObject(processId, url);
         const proxyManager = new ProxyManager();
 
         try {
             // Set initial status
-            await this.redisService.setJobStatus(requestId, 'in_progress');
-            logObject.addStep('job_started', { requestId, url });
+            await this.redisService.setJobStatus(processId, 'in_progress');
+            logger.logEvent({
+                level: 'info',
+                service: 'CrawlerService',
+                processId,
+                action: 'job_started',
+                message: 'Job started',
+                details: { requestId, url }
+            });
 
             // Get appropriate strategy
             const availableProxies = proxyManager.getAvailableProxiesByCountry(["KR", "JP", "VN"]);
@@ -52,45 +62,60 @@ class CrawlerService {
                 throw new Error(`No strategy found for URL: ${url}`);
             }
 
-            logObject.addStep('strategy_selected', { strategy: strategy.domain });
+            logger.logEvent({
+                level: 'info',
+                service: 'CrawlerService',
+                processId,
+                action: 'strategy_selected',
+                message: 'Strategy selected',
+                details: { strategy: strategy.domain }
+            });
 
             // Perform crawling (strategy handles HTTP retry internally)
             const result = await strategy.crawl(url, logObject);
 
             if (result.success) {
-                // Success
-                await this.redisService.setJobStatus(requestId, 'completed', { data: result.data });
-                await this.redisService.storeResult(requestId, result.data);
-
-                logObject.complete('success', result.data);
-                this.loggingService.sendLogAsync(logObject);
-
+                await this.redisService.setJobStatus(processId, 'completed', { data: result.data });
+                await this.redisService.storeResult(processId, result.data);
+                logger.logEvent({
+                    level: 'info',
+                    service: 'CrawlerService',
+                    processId,
+                    action: 'success',
+                    message: 'Crawling completed successfully',
+                    details: { data: result.data }
+                });
                 return {
                     success: true,
                     data: result.data,
                     status: 'completed'
                 };
             } else {
-                // Mark proxy as failed if it was a proxy issue
-                // this.proxyManager.markProxyAsFailed(proxy.id);
-
-                // Crawling failed - add to queue for potential worker processing
-                logObject.addStep('crawl_failed', { error: result.error });
-
+                logger.logEvent({
+                    level: 'error',
+                    service: 'CrawlerService',
+                    processId,
+                    action: 'crawl_failed',
+                    message: 'Crawling failed, job will be queued',
+                    details: { error: result.error }
+                });
                 const queueJob = {
-                    request_id: requestId,
+                    request_id: processId,
                     url: url,
                     home_url: strategy.getHomeUrl(),
-                    retries: 0, // Worker will handle separately
+                    retries: 0,
                     timestamp: new Date()
                 };
-
                 this.redisService.addJobToQueue(queueJob);
-                await this.redisService.setJobStatus(requestId, 'queued');
-
-                logObject.complete('queued', { error: result.error });
-                this.loggingService.sendLogAsync(logObject);
-
+                await this.redisService.setJobStatus(processId, 'queued');
+                logger.logEvent({
+                    level: 'info',
+                    service: 'CrawlerService',
+                    processId,
+                    action: 'queued',
+                    message: 'Job added to queue',
+                    details: { error: result.error }
+                });
                 return {
                     success: false,
                     status: 'queued',
@@ -99,13 +124,15 @@ class CrawlerService {
             }
 
         } catch (error) {
-            logger.error('Crawling failed:', error);
-
-            await this.redisService.setJobStatus(requestId, 'failed', { error: error.message });
-
-            logObject.error({ error: error.message, stack: error.stack });
-            this.loggingService.sendLogAsync(logObject);
-
+            logger.logEvent({
+                level: 'error',
+                service: 'CrawlerService',
+                processId,
+                action: 'error',
+                message: 'Crawling failed',
+                error: { message: error.message, stack: error.stack }
+            });
+            await this.redisService.setJobStatus(processId, 'failed', { error: error.message });
             return {
                 success: false,
                 status: 'error',

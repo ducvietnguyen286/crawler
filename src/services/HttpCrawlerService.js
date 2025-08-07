@@ -277,7 +277,13 @@ class HttpCrawlerService {
         if (gotConfig.httpsAgent && this.cachedProxy &&
             (!this.cachedProxyAgent || this.cachedProxyAgent !== gotConfig.httpsAgent)) {
             this.cachedProxyAgent = gotConfig.httpsAgent;
-            logger.debug(`Cached proxy agent after successful request for: ${this.cachedProxy.id}`);
+            logger.logEvent({
+                level: 'debug',
+                service: 'HttpCrawlerService',
+                action: 'proxy_agent_cached',
+                message: `Cached proxy agent after successful request`,
+                details: { proxyId: this.cachedProxy.id }
+            });
         }
     }
 
@@ -294,7 +300,13 @@ class HttpCrawlerService {
             if (this.cachedProxy && this.cachedProxy.id === proxy.id) {
                 this.cachedProxyAgent = null;
                 this.cachedProxy = null;
-                logger.debug(`Cleared cached proxy agent for failed proxy: ${proxy.id}`);
+                logger.logEvent({
+                    level: 'debug',
+                    service: 'HttpCrawlerService',
+                    action: 'proxy_agent_cleared',
+                    message: `Cleared cached proxy agent for failed proxy`,
+                    details: { proxyId: proxy.id }
+                });
             }
 
             logObject.addStep('proxy_marked_failed', {
@@ -486,11 +498,29 @@ class HttpCrawlerService {
         if (this.requestCounter > 1 && proxy && this.isProxyAvailable(proxy)) {
             const agent = this.proxyManager.createProxyAgent(proxy);
             options.agent = { https: agent, http: agent };
-            logger.debug(`Got config with proxy agent for: ${proxy.id} (attempt #${this.requestCounter})`);
+            logger.logEvent({
+                level: 'debug',
+                service: 'HttpCrawlerService',
+                action: 'got_config_with_proxy',
+                message: `Got config with proxy agent`,
+                details: { proxyId: proxy.id, attempt: this.requestCounter }
+            });
         } else if (this.requestCounter === 1) {
-            logger.debug(`First attempt - no proxy used (attempt #${this.requestCounter})`);
+            logger.logEvent({
+                level: 'debug',
+                service: 'HttpCrawlerService',
+                action: 'got_config_no_proxy',
+                message: `First attempt - no proxy used`,
+                details: { attempt: this.requestCounter }
+            });
         } else {
-            logger.debug(`No proxy available for attempt #${this.requestCounter}`);
+            logger.logEvent({
+                level: 'debug',
+                service: 'HttpCrawlerService',
+                action: 'got_config_no_proxy_available',
+                message: `No proxy available for attempt`,
+                details: { attempt: this.requestCounter }
+            });
         }
 
         return options;
@@ -542,7 +572,13 @@ class HttpCrawlerService {
                         jsonLdData.push(data);
                     }
                 } catch (error) {
-                    logger.error('Error parsing JSON-LD:', error);
+                    logger.logEvent({
+                        level: 'error',
+                        service: 'HttpCrawlerService',
+                        action: 'jsonld_parse_error',
+                        message: 'Error parsing JSON-LD',
+                        error: { message: error.message, stack: error.stack }
+                    });
                 }
             });
             return jsonLdData;
@@ -580,7 +616,14 @@ class HttpCrawlerService {
                 const urlObj = new URL(url);
                 return urlObj;
             } catch (error) {
-                logger.error('Invalid URL:', url);
+                logger.logEvent({
+                    level: 'error',
+                    service: 'HttpCrawlerService',
+                    action: 'invalid_url',
+                    message: 'Invalid URL',
+                    details: { url },
+                    error: { message: error.message, stack: error.stack }
+                });
                 return null;
             }
         };
@@ -1150,7 +1193,14 @@ class HttpCrawlerService {
         try {
             return new URL(relativeUrl, baseUrl).href;
         } catch (error) {
-            logger.error('Failed to resolve URL:', { baseUrl, relativeUrl, error: error.message });
+            logger.logEvent({
+                level: 'error',
+                service: 'HttpCrawlerService',
+                action: 'resolve_url_failed',
+                message: 'Failed to resolve URL',
+                details: { baseUrl, relativeUrl },
+                error: { message: error.message, stack: error.stack }
+            });
             return relativeUrl;
         }
     }
@@ -1180,7 +1230,13 @@ class HttpCrawlerService {
      */
     resetProxyFailures() {
         this.proxyManager.resetProxyFailures();
-        logger.info('Proxy failures have been reset - all proxies are available again');
+        logger.logEvent({
+            level: 'info',
+            service: 'HttpCrawlerService',
+            action: 'proxy_failures_reset',
+            message: 'Proxy failures have been reset - all proxies are available again',
+            details: {}
+        });
     }
 }
 

@@ -1,7 +1,7 @@
 import moment from 'moment-timezone';
 import { HttpsProxyAgent } from 'hpagent';
 import { SocksProxyAgent } from 'socks-proxy-agent';
-import logger from '../utils/logger.js';
+// Removed ES module import for logger; using CommonJS require below
 import ct from 'countries-and-timezones';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -9,6 +9,11 @@ import path from 'path';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Import logger using require to get CommonJS export with logEvent
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+const logger = require('../utils/loggerCJS.cjs');
 
 class ProxyManager {
     constructor() {
@@ -35,7 +40,13 @@ class ProxyManager {
             const configData = fs.readFileSync(configPath, 'utf8');
             return JSON.parse(configData);
         } catch (error) {
-            logger.error('Failed to load proxy configuration:', error);
+            logger.logEvent({
+                level: 'error',
+                service: 'ProxyManager',
+                action: 'load_proxy_config_failed',
+                message: 'Failed to load proxy configuration',
+                error: { message: error.message, stack: error.stack }
+            });
             return {};
         }
     }
@@ -67,7 +78,13 @@ class ProxyManager {
         });
 
         if (activeProxies.length === 0) {
-            logger.warn('No active proxies found for intelligent selection');
+            logger.logEvent({
+                level: 'warn',
+                service: 'ProxyManager',
+                action: 'no_active_proxies',
+                message: 'No active proxies found for intelligent selection',
+                details: {}
+            });
             return null;
         }
 
@@ -91,6 +108,13 @@ class ProxyManager {
         this.recordProxyUsage(selectedProxy);
 
         logger.debug(`Intelligently selected proxy ${selectedProxy.host}:${selectedProxy.port} (score: ${scoredProxies[0].score.toFixed(2)}) for ${url}`);
+        logger.logEvent({
+            level: 'debug',
+            service: 'ProxyManager',
+            action: 'proxy_selected',
+            message: `Intelligently selected proxy ${selectedProxy.host}:${selectedProxy.port} (score: ${scoredProxies[0].score.toFixed(2)}) for ${url}`,
+            details: { proxy: selectedProxy, score: scoredProxies[0].score, url }
+        });
         return selectedProxy;
     }
 
@@ -176,7 +200,13 @@ class ProxyManager {
         // Also record in traditional failure tracking
         this.markProxyAsFailed(proxy.id);
 
-        logger.warn(`Recorded intelligent routing failure for proxy ${proxyKey}: ${error}`);
+        logger.logEvent({
+            level: 'warn',
+            service: 'ProxyManager',
+            action: 'proxy_routing_failure',
+            message: `Recorded intelligent routing failure for proxy ${proxyKey}`,
+            details: { proxy: proxyKey, error }
+        });
 
         // Reset failure count after some time
         setTimeout(() => {
@@ -291,7 +321,13 @@ class ProxyManager {
         this.proxyUsage.clear();
         this.proxyRouterFailures.clear();
         this.lastUsed.clear();
-        logger.info('Intelligent proxy routing statistics reset');
+        logger.logEvent({
+            level: 'info',
+            service: 'ProxyManager',
+            action: 'intelligent_routing_stats_reset',
+            message: 'Intelligent proxy routing statistics reset',
+            details: {}
+        });
     }
 
     /**
@@ -500,7 +536,13 @@ class ProxyManager {
         );
 
         if (availableProxies.length === 0) {
-            logger.warn('No available proxies found');
+            logger.logEvent({
+                level: 'warn',
+                service: 'ProxyManager',
+                action: 'no_available_proxies',
+                message: 'No available proxies found',
+                details: {}
+            });
             return null;
         }
 
@@ -510,13 +552,31 @@ class ProxyManager {
         let selectedProxy;
         if (koreanProxies.length > 0) {
             selectedProxy = koreanProxies[Math.floor(Math.random() * koreanProxies.length)];
-            logger.info(`Selected Korean proxy: ${selectedProxy.id}`);
+            logger.logEvent({
+                level: 'info',
+                service: 'ProxyManager',
+                action: 'proxy_selected',
+                message: `Selected Korean proxy: ${selectedProxy.id}`,
+                details: { proxyId: selectedProxy.id, country: selectedProxy.country }
+            });
         } else if (availableProxies.length > 0) {
             selectedProxy = availableProxies[Math.floor(Math.random() * availableProxies.length)];
-            logger.info(`Selected proxy: ${selectedProxy.id} (${selectedProxy.country})`);
+            logger.logEvent({
+                level: 'info',
+                service: 'ProxyManager',
+                action: 'proxy_selected',
+                message: `Selected proxy: ${selectedProxy.id} (${selectedProxy.country})`,
+                details: { proxyId: selectedProxy.id, country: selectedProxy.country }
+            });
         } else {
             selectedProxy = this.proxies.find(proxy => proxy.country === 'Other');
-            logger.info(`Selected proxy: ${selectedProxy.id} (${selectedProxy.country})`);
+            logger.logEvent({
+                level: 'info',
+                service: 'ProxyManager',
+                action: 'proxy_selected',
+                message: `Selected proxy: ${selectedProxy.id} (${selectedProxy.country})`,
+                details: { proxyId: selectedProxy.id, country: selectedProxy.country }
+            });
         }
 
         this.recordProxyUsage(selectedProxy);
@@ -589,7 +649,14 @@ class ProxyManager {
             return proxyAgent;
         } catch (error) {
             console.error(`Failed to create proxy agent for ${proxy.id}:`, error.message);
-            logger.error(`Failed to create proxy agent for ${proxy.id}:`, error);
+            logger.logEvent({
+                level: 'error',
+                service: 'ProxyManager',
+                action: 'create_proxy_agent_failed',
+                message: `Failed to create proxy agent for ${proxy.id}`,
+                error: { message: error.message, stack: error.stack },
+                details: { proxyId: proxy.id }
+            });
             throw error;
         }
     }
@@ -622,9 +689,22 @@ class ProxyManager {
         this.proxyFailures.set(proxyId, currentFailures + 1);
 
         logger.warn(`Proxy ${proxyId} failed. Total failures: ${currentFailures + 1}`);
+        logger.logEvent({
+            level: 'warn',
+            service: 'ProxyManager',
+            action: 'proxy_failed',
+            message: `Proxy ${proxyId} failed. Total failures: ${currentFailures + 1}`,
+            details: { proxyId, failures: currentFailures + 1 }
+        });
 
         if (currentFailures + 1 >= this.maxFailures) {
-            logger.error(`Proxy ${proxyId} disabled due to max failures`);
+            logger.logEvent({
+                level: 'error',
+                service: 'ProxyManager',
+                action: 'proxy_disabled',
+                message: `Proxy ${proxyId} disabled due to max failures`,
+                details: { proxyId, failures: currentFailures + 1 }
+            });
         }
     }
 
@@ -633,7 +713,13 @@ class ProxyManager {
      */
     resetProxyFailures() {
         this.proxyFailures.clear();
-        logger.info('Proxy failures reset');
+        logger.logEvent({
+            level: 'info',
+            service: 'ProxyManager',
+            action: 'proxy_failures_reset',
+            message: 'Proxy failures reset',
+            details: {}
+        });
     }
 
     /**

@@ -2,7 +2,7 @@ import cluster from 'cluster';
 import os from 'os';
 
 import config from '../config/config.js';
-import logger from './utils/logger.js';
+import logger from './utils/loggerCJS.cjs';
 import CrawlerService from './services/CrawlerService.js';
 import browserPoolManager from './services/BrowserPoolManager.js';
 import ProxyManager from './services/ProxyManager.js';
@@ -104,18 +104,38 @@ class WorkerCrawler {
                 }
 
                 this.activeJobs++;
-                logger.info(`Worker ${process.pid} processing job: ${job.request_id} (browser ready)`);
+                logger.logEvent({
+                    level: 'info',
+                    service: 'WorkerCrawler',
+                    processId: job.request_id,
+                    action: 'job_processing',
+                    message: `Worker ${process.pid} processing job`,
+                    details: { jobId: job.request_id, browserId: this.browserId }
+                });
 
                 // Process job using pre-initialized browser
                 const result = await this.processJob(job);
 
                 if (result.success) {
                     this.processedJobs++;
-                    logger.info(`Worker ${process.pid} completed job: ${job.request_id}`);
+                    logger.logEvent({
+                        level: 'info',
+                        service: 'WorkerCrawler',
+                        processId: job.request_id,
+                        action: 'job_completed',
+                        message: `Worker ${process.pid} completed job`,
+                        details: { jobId: job.request_id, browserId: this.browserId }
+                    });
                 } else {
                     this.failedJobs++;
-                    logger.error(`Worker ${process.pid} failed job: ${job.request_id} - ${result.error}`);
-
+                    logger.logEvent({
+                        level: 'error',
+                        service: 'WorkerCrawler',
+                        processId: job.request_id,
+                        action: 'job_failed',
+                        message: `Worker ${process.pid} failed job`,
+                        details: { jobId: job.request_id, error: result.error, browserId: this.browserId }
+                    });
                     // If browser failed, try to reinitialize
                     if (result.browserError) {
                         await this.reinitializeBrowser();
@@ -130,7 +150,13 @@ class WorkerCrawler {
                 }
 
             } catch (error) {
-                logger.error(`Worker process ${process.pid} error:`, error);
+                logger.logEvent({
+                    level: 'error',
+                    service: 'WorkerCrawler',
+                    action: 'worker_error',
+                    message: `Worker process ${process.pid} error`,
+                    error: { message: error.message, stack: error.stack }
+                });
                 this.activeJobs--;
                 await this.delay(5000); // Wait before retrying
             }
@@ -189,7 +215,14 @@ class WorkerCrawler {
                 };
             }
         } catch (error) {
-            logger.error(`Job processing error in worker ${process.pid}:`, error);
+            logger.logEvent({
+                level: 'error',
+                service: 'WorkerCrawler',
+                processId: job.request_id,
+                action: 'job_processing_error',
+                message: `Job processing error in worker ${process.pid}`,
+                error: { message: error.message, stack: error.stack }
+            });
             return {
                 success: false,
                 error: error.message,
